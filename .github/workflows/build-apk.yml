@@ -34,7 +34,7 @@ on:
       download_mode:
         description: '下载处理：page（页面自管，壳不接管，默认）/ auto（壳接管老页面并自动去重）'
         required: true
-        default: 'auto'
+        default: 'page'
       features:
         description: '可选能力：auto=按页面自动推断（含 URL 模式抓源码，默认）/ all / none / 逗号列表(camera,download,files,links)'
         required: false
