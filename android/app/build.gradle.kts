@@ -11,7 +11,7 @@ val versionNameV = prop("versionName", "1.0.0")
 val versionCodeV = prop("versionCode", "1").toIntOrNull() ?: 1
 val appIconRef   = prop("appIcon", "@android:drawable/sym_def_app_icon")
 // 下载处理模式：auto = 壳接管并去重；page = 完全交给页面，壳不接管
-val downloadMode = prop("downloadMode", "auto").lowercase()
+val downloadMode = prop("downloadMode", "page").lowercase()
 val dedupeMs     = prop("downloadDedupeMs", "1500").toLongOrNull() ?: 1500L
 
 android {

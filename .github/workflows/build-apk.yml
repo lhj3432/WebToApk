@@ -32,11 +32,11 @@ on:
         required: false
         default: ''
       download_mode:
-        description: '下载处理：auto（壳接管并自动去重）/ page（页面自管，壳不接管）'
+        description: '下载处理：page（页面自管，壳不接管，默认）/ auto（壳接管老页面并自动去重）'
         required: true
-        default: 'auto'
+        default: 'page'
       download_dedupe_ms:
-        description: '重复下载去重窗口（毫秒），0 表示关闭'
+        description: '重复下载去重窗口（毫秒），0 表示关闭；仅 download_mode=auto 生效'
         required: false
         default: '1500'
 

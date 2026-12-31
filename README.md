@@ -15,7 +15,7 @@
 | 签名 | 默认不配置正式签名，使用 debug keystore（可直接安装测试） |
 | 架构 | 纯 WebView 壳无原生库，单个 APK 同时支持 armv7 与 arm64 |
 | SDK | `compileSdk` / `targetSdk` = **37**（Android 17，平台 `android-37.0`），`minSdk` = 29（Android 10） |
-| 内置能力 | 本地文件导入、系统下载、内部/外部链接浏览 |
+| 内置能力 | 本地文件导入、页面保存落盘原语（`saveBase64` / `startDownload`）、内部/外部链接浏览、相机权限代理与拍照回填 |
 
 ## 构建环境（API 37 必需）
 
@@ -47,8 +47,8 @@
 | `version_name` | 版本名 | `1.0.0` |
 | `version_code` | 版本号（整数） | `1` |
 | `icon_file` | 图标路径（png/jpg） | 空（系统默认图标） |
-| `download_mode` | 下载处理方式：`auto` = 壳接管并自动去重；`page` = 页面自管，壳不接管 | `auto` |
-| `download_dedupe_ms` | 重复下载去重窗口（毫秒），`0` 关闭 | `1500` |
+| `download_mode` | 下载处理方式：`page` = 页面自管（默认，壳不接管）；`auto` = 壳接管并自动去重（兼容老页面） | `page` |
+| `download_dedupe_ms` | 重复下载去重窗口（毫秒），`0` 关闭，**仅 `auto` 模式生效** | `1500` |
 
 ### 构建目标示例
 
@@ -59,28 +59,26 @@
 或者直接在  **[release](https://github.com/lhj3432/WebToApk/releases)** 下载最新apk文件。
 
 
-## 页面自带下载逻辑（替换 HTML 后必读）
+## 下载 / 保存
 
-壳层已统一接管下载，**页面不要再自己落盘一次**，否则同一次点击会存出两份文件。
+**分工原则：保存什么、什么时候保存由页面决定；壳只提供两个“落盘原语”，默认不接管任何点击。**
 
-### 默认行为（`download_mode = auto`）
+默认 `download_mode = page`：壳不注册 `DownloadListener`，`<a download>`、`blob:`、`data:` 在 WebView 里不会自己出文件，页面不调用桥就不会有任何落盘。这样换 HTML 时不会出现“页面存一份、壳又存一份”。
 
-- `<a download>`、`blob:`、`data:`、`fetch` + `createObjectURL` 等触发统一进壳的 `DownloadListener`，保存到系统「下载」目录。
-- 壳按标识去重：同一 `http(s)` 地址、同一份二进制内容，在 `download_dedupe_ms` 窗口内只保存一次。页面自带逻辑与壳被同时触发时，最终也只有一个文件。
-- 要自定义文件名，用 `AndroidBridge.setNextFileName('报表.xlsx')` 预设（一次性），或直接 `AndroidBridge.download(url, name, mime)`。
-- 远程大文件不要 `fetch` → `saveBase64`（整包 Base64 会让内存翻倍），直接用 `AndroidBridge.startDownload(url, name, mime, headers)`。
+### 页面侧统一入口（推荐写法）
 
-### 推荐写法：一份逻辑 + 环境判断
+一份逻辑同时适配 APK 与浏览器：
 
 ```js
 async function saveFile(blob, name) {
+  const buf = new Uint8Array(await blob.arrayBuffer());
   if (window.AndroidBridge) {
-    // 壳内：只走桥，不再 createObjectURL + click
-    AndroidBridge.saveBase64(await blobToBase64(blob), name, blob.type);
+    let bin = '';
+    buf.forEach(b => { bin += String.fromCharCode(b); });   // btoa 只吃 Latin-1，需先转二进制串
+    AndroidBridge.saveBase64(btoa(bin), name, blob.type);   // 内容已在 JS 内 → 落盘
     return;
   }
-  // 浏览器内：原生下载兜底
-  const a = document.createElement('a');
+  const a = document.createElement('a');                    // 浏览器内降级
   a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
@@ -88,9 +86,22 @@ async function saveFile(blob, name) {
 }
 ```
 
-### 完全交给页面（`download_mode = page`）
+### 桥 API（通用原语）
 
-页面用 File System Access API 或自建下载中心自行落盘时，把 `download_mode` 设为 `page`：壳不再注册 `DownloadListener`，`AndroidBridge` 仍可用；此模式下 `blob:` / `data:` 的保存需页面自己处理。
+| 场景 | 用法 |
+| --- | --- |
+| 内容已在 JS 内（文本 / Blob / DataURL / canvas 导出） | `AndroidBridge.saveBase64(b64, 'name.ext', 'mime')` |
+| 远程文件，尤其**大文件或需登录态** | `AndroidBridge.startDownload(url, 'name.ext', 'mime', headersJson)` |
+| 远程文件的简写 | `AndroidBridge.download(url, 'name.ext', 'mime')`，等价 `startDownload(url, name, mime, null)` |
+
+- `startDownload` / `download` 只接受 `http(s)`；`blob:`、`data:` 这类只存在于 JS 内存的地址，请先自行转 Base64 再 `saveBase64`。
+- 桥调用**不做去重**：同一份内容连点两次就是两个文件，防抖由页面自己控制。
+- 文件名会统一清洗：去掉 `/ \ <>:"|?*` 与控制字符、首尾空白与点，超过 180 字符截断并保留扩展名；留空按 MIME 生成 `webapp_<时间戳>.<ext>`。
+- 落盘位置：系统「下载」目录（`MediaStore.Downloads`），无需存储权限。
+
+### 老页面兜底：`download_mode = auto`
+
+换上的 HTML 仍大量使用 `<a download>` / `blob:` / `data:` 且不想改代码时，把 `download_mode` 设为 `auto`：壳注册 `DownloadListener` 接管这些点击，并按「URL / 内容 + `download_dedupe_ms` 窗口」去重，避免页面逻辑与壳各存一份。此模式下可用 `AndroidBridge.setNextFileName('name.ext')` 预设下一次下载的文件名（一次性）。
 
 ## 相机 / 扫码
 
@@ -163,22 +174,22 @@ new Html5Qrcode('reader').start(
 | 需求 | 实现 |
 | --- | --- |
 | 导入手机本地共享目录中的文件 | `WebChromeClient.onShowFileChooser` → SAF 文件选择器；页面中 `<input type="file">` 直接可用 |
-| 通过手机自带的能力下载产生的文件 | `DownloadListener` → `DownloadManager`（http/https）；`blob:` / `data:` 通过 JS 桥 + `MediaStore` 保存到系统「下载」目录 |
-| 页面自带下载与壳重复触发 | `auto` 模式按 URL / 内容在去重窗口内只保存一次；页面自行落盘时可切 `page` 模式关闭壳接管 |
+| 把页面产生的文件保存到手机 | 页面显式调用桥：`saveBase64`（内存数据）→ `MediaStore.Downloads`；`startDownload`（远程 URL）→ 系统 `DownloadManager` |
+| 老页面 `<a download>` 点击无效 | 默认 `page` 不接管；切 `download_mode = auto` 由壳接管，并按 URL / 内容去重避免双份 |
 | 相机预览 / 扫码 | `WebChromeClient.onPermissionRequest` 代理 `RESOURCE_VIDEO_CAPTURE`，先拿系统 `CAMERA` 运行时权限再授权给页面 |
 | 系统相机拍照 | `<input capture>`：`MediaStore` 占位条目 + `ACTION_IMAGE_CAPTURE`，拍照结果直接回填 `<input>` |
 | 浏览内部链接指向的网页内容 | `WebViewAssetLoader` 提供 `https://appassets.androidplatform.net/assets/...` 源，`shouldOverrideUrlLoading` 让 http/https 链接留在 WebView 内，非 http scheme 交给系统处理 |
 
 ### 下载文件自定义文件名
 
-页面可通过以下方式指定下载文件名（优先级从高到低）：
+默认 `page` 模式下，页面通过桥调用时直接传文件名；`auto` 模式下还可用“预设名”配合浏览器式下载：
 
 | 方式 | 用法 | 适用场景 |
 | --- | --- | --- |
 | 直连下载 | `AndroidBridge.startDownload(url, 'name.ext', 'mime/type', headersJson)` | **远程大文件 / 需登录态**：URL 直接交给 `DownloadManager`，不经过 Base64，内存只占一份；自动带 WebView 会话 Cookie，可补 `{"Authorization":"Bearer ..."}` 等请求头 |
 | 主动调用 | `AndroidBridge.download(url, 'name.ext', 'mime/type')` | 已知远程 URL，主动下载 |
 | 直接保存 | `AndroidBridge.saveBase64(b64, 'name.ext', 'mime/type')` | 内容在 JS 内生成，最可控 |
-| 预设名 | `AndroidBridge.setNextFileName('name.ext')` 后触发任意下载 | `<a download>`、`blob:`、`data:`、普通跳转下载 |
+| 预设名 | `AndroidBridge.setNextFileName('name.ext')` 后触发任意下载 | 仅 `download_mode = auto`：页面沿用 `<a download>` 等浏览器写法时命名 |
 
 > `startDownload` 只接受 `http(s)`；`blob:` / `data:` 这类只在 JS 内存里存在的地址请用 `saveBase64`。
 

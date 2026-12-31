@@ -363,11 +363,11 @@ public class MainActivity extends Activity {
     // ==================== 下载分发 ====================
 
     /**
-     * 页面自带的下载逻辑（a[download] + Blob、FileSaver、fetch + createObjectURL 等）
-     * 会和壳的 DownloadListener 对同一次点击各触发一次，这里按标识 + 时间窗只放行第一次。
+     * 仅 auto 模式需要：页面自带的浏览器式下载与壳的 DownloadListener 会针对同一次点击各触发一次，
+     * 这里按标识 + 时间窗只放行第一次。page 模式下页面显式调用桥，重复即用户本意，一律放行。
      */
     private boolean isRepeated(String key) {
-        if (DEDUPE_MS <= 0) return false;
+        if (!TAKE_OVER_DOWNLOAD || DEDUPE_MS <= 0) return false;
         long now = SystemClock.elapsedRealtime();
         boolean repeated = key.equals(lastSavedKey) && now - lastSavedAt < DEDUPE_MS;
         if (!repeated) {
@@ -594,21 +594,23 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void setNextFileName(String fileName) {
+            if (!TAKE_OVER_DOWNLOAD) {
+                // page 模式壳不接管下载，预设在下次 auto 构建里才有意义
+                toast("page 模式不接管下载，请在调用时直接传文件名");
+                return;
+            }
             pendingFileName = fileName;
         }
 
         /**
-         * 主动下载：适用于 http(s) URL。
-         * @param url      下载地址
+         * startDownload 的三参简写：不带自定义请求头。
+         * @param url      下载地址，仅 http(s)
          * @param fileName 期望的文件名，可传 null/"" 走默认推断
          * @param mimeType MIME 类型，可传 null/"" 由服务端决定
          */
         @JavascriptInterface
         public void download(String url, String fileName, String mimeType) {
-            if (url == null || url.isEmpty()) return;
-            final String fname = (fileName == null || fileName.trim().isEmpty()) ? null : fileName;
-            final String mime  = (mimeType == null || mimeType.trim().isEmpty()) ? null : mimeType;
-            runOnUiThread(() -> handleDownload(url, null, null, mime, fname));
+            startDownload(url, fileName, mimeType, null);
         }
 
         /**
