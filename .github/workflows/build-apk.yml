@@ -1,57 +1,118 @@
 name: 打包 APK ﹠ 发布
 
 on:
+  # ── 手动触发 ────────────────────────────────
   workflow_dispatch:
     inputs:
       build_target:
         description: '【必填】主页来源：HTML 文件路径（如 todo/我的页面.html）或 http(s) URL'
         required: true
-        default: 'todo/.html'
+        type: string
+        default: ''
       assets_dir:
         description: '【可选】额外静态资源目录（仅文件模式生效），如 assets/'
         required: false
+        type: string
         default: ''
       app_name:
         description: '【必填】应用名称（显示在桌面图标下方）'
         required: true
+        type: string
         default: 'App'
       package_name:
         description: '【必填】应用包名（反向域名格式，如 com.example.myapp）'
         required: true
+        type: string
         default: 'com.app.webapp'
       version_name:
         description: '【必填】versionName（语义化版本，如 1.0.0）'
         required: true
+        type: string
         default: '1.0.0'
       version_code:
         description: '【必填】versionCode（正整数，每次发布需递增）'
         required: true
+        type: string
         default: '1'
       icon_file:
         description: '【可选】图标文件路径（png/jpg，建议 512x512），留空使用系统默认图标'
         required: false
+        type: string
         default: ''
       download_mode:
         description: '【必填】下载处理模式：auto=壳接管老页面并自动去重（推荐）；page=页面自管，壳不接管'
         required: true
-        default: 'auto'
         type: choice
+        default: 'auto'
         options:
           - auto
           - page
       features:
         description: '【可选】能力：auto=按页面自动推断（含 URL 抓源码，推荐）/ all=全部 / none=全禁 / 或逗号列表（camera,download,files,links）'
         required: false
+        type: string
         default: 'auto'
       download_dedupe_ms:
         description: '【可选】重复下载去重窗口（毫秒），0 关闭；仅 download_mode=auto 生效'
         required: false
+        type: string
         default: '1500'
+
+  # ── 供其他 workflow 复用 ────────────────────
+  workflow_call:
+    inputs:
+      build_target:
+        description: '主页来源：HTML 文件路径或 http(s) URL'
+        required: true
+        type: string
+      assets_dir:
+        description: '额外静态资源目录'
+        required: false
+        type: string
+        default: ''
+      app_name:
+        description: '应用名称'
+        required: true
+        type: string
+      package_name:
+        description: '应用包名'
+        required: true
+        type: string
+      version_name:
+        description: 'versionName'
+        required: true
+        type: string
+      version_code:
+        description: 'versionCode（字符串形式传入）'
+        required: true
+        type: string
+      icon_file:
+        description: '图标文件路径'
+        required: false
+        type: string
+        default: ''
+      download_mode:
+        description: 'auto / page'
+        required: false
+        type: string
+        default: 'auto'
+      features:
+        description: 'auto / all / none / 逗号列表'
+        required: false
+        type: string
+        default: 'auto'
+      download_dedupe_ms:
+        description: '去重窗口（毫秒）'
+        required: false
+        type: string
+        default: '1500'
+    secrets:
+      GITHUB_TOKEN:
+        required: false
 
 permissions:
   contents: write
 
-# 同一 ref + 同一包名排队执行，避免连续触发互相干扰
 concurrency:
   group: apk-build-${{ github.ref }}-${{ inputs.package_name }}
   cancel-in-progress: false
@@ -80,7 +141,6 @@ jobs:
           set -euo pipefail
           fail() { echo "::error title=$1::$2"; exit 1; }
 
-          # build_target
           if [ -z "${BUILD_TARGET}" ]; then
             fail "build_target 缺失" "请填写 HTML 文件路径或 http(s) URL"
           fi
@@ -94,17 +154,14 @@ jobs:
               ;;
           esac
 
-          # version_code
           if ! [[ "${VERSION_CODE}" =~ ^[0-9]+$ ]] || [ "${VERSION_CODE}" -lt 1 ]; then
             fail "version_code 无效" "必须为正整数，当前值: ${VERSION_CODE}"
           fi
 
-          # package_name
           if ! [[ "${PACKAGE_NAME}" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]]; then
             fail "package_name 无效" "需为反向域名格式，如 com.example.app，当前值: ${PACKAGE_NAME}"
           fi
 
-          # features
           case "${FEATURES}" in
             auto|all|none|"") ;;
             *)
@@ -114,12 +171,10 @@ jobs:
               ;;
           esac
 
-          # assets_dir
           if [ -n "${EXTRA_ASSETS_DIR}" ] && [ ! -d "${EXTRA_ASSETS_DIR}" ]; then
             fail "assets_dir 不存在" "目录 ${EXTRA_ASSETS_DIR} 不存在"
           fi
 
-          # icon_file
           if [ -n "${ICON_FILE}" ] && [ ! -f "${ICON_FILE}" ]; then
             fail "icon_file 不存在" "文件 ${ICON_FILE} 不存在"
           fi
@@ -185,7 +240,7 @@ jobs:
           retention-days: 30
 
       - name: 发布 APK 到 Release
-        if: success()
+        if: success() && github.event_name != 'workflow_call'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "v${{ inputs.version_name }}-build.${{ github.run_number }}"
