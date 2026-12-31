@@ -6,7 +6,7 @@ on:
       build_target:
         description: '必填：主页来源，HTML 文件路径（如 todo/我的页面.html）或 http(s) URL'
         required: true
-        default: ''
+        default: 'todo/.html'
       assets_dir:
         description: '可选：额外静态资源目录（仅文件模式生效）'
         required: false
@@ -34,7 +34,7 @@ on:
       download_mode:
         description: '下载处理：page（页面自管，壳不接管，默认）/ auto（壳接管老页面并自动去重）'
         required: true
-        default: 'page'
+        default: 'auto'
       features:
         description: '可选能力：auto=按页面自动推断（含 URL 模式抓源码，默认）/ all / none / 逗号列表(camera,download,files,links)'
         required: false
