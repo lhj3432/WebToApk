@@ -55,5 +55,46 @@ else
   echo "未提供图标，使用系统默认图标"
 fi
 
+# ---------- 功能开关自动推断（FEATURES=auto 时扫描页面特征） ----------
+FEATURES_INPUT="${FEATURES:-auto}"
+if [[ "${FEATURES_INPUT,,}" == "auto" ]]; then
+  SCAN_PATHS=()
+  if [[ -f "$ROOT/$BUILD_TARGET" ]]; then
+    SCAN_PATHS+=("$ROOT/$BUILD_TARGET")
+  fi
+  if [[ -n "$EXTRA_ASSETS_DIR" && -d "$ROOT/$EXTRA_ASSETS_DIR" ]]; then
+    while IFS= read -r f; do SCAN_PATHS+=("$f"); done \
+      < <(find "$ROOT/$EXTRA_ASSETS_DIR" -maxdepth 2 -name "*.html" | head -20)
+  fi
+
+  DETECTED=()
+  if [[ ${#SCAN_PATHS[@]} -gt 0 ]]; then
+    hit() { grep -qiE "$1" "${SCAN_PATHS[@]}" 2>/dev/null; }
+    hit 'getUserMedia|mediaDevices|MediaStreamTrack'          && DETECTED+=(camera)
+    hit 'type\s*=\s*["'"'"']?file|showOpenFilePicker'         && DETECTED+=(files)
+    hit 'saveBase64|startDownload|AndroidBridge\.download|setNextFileName' && DETECTED+=(download)
+    hit 'tel:|mailto:|weixin://|alipay:|intent://|market://'   && DETECTED+=(links)
+  fi
+  # 壳接管下载（auto 模式）必须有下载能力，否则监听器无从落盘
+  if [[ "${DOWNLOAD_MODE:-page}" == "auto" ]] && [[ ! " ${DETECTED[*]} " =~ " download " ]]; then
+    DETECTED+=(download)
+  fi
+
+  if [[ ${#SCAN_PATHS[@]} -eq 0 ]]; then
+    RESULT="all"      # URL 模式拿不到源码，保守全开
+    REASON="URL 模式无法扫描页面源码"
+  elif [[ ${#DETECTED[@]} -eq 0 ]]; then
+    RESULT="none"     # 纯静态页面，只保留浏览能力
+    REASON="页面未使用任何可选能力"
+  else
+    RESULT=$(printf '%s\n' "${DETECTED[@]}" | sort -u | paste -sd, -)
+    REASON="按页面特征推断"
+  fi
+  echo "::notice::功能开关=$RESULT（$REASON）"
+  if [[ -n "${GITHUB_ENV:-}" ]]; then
+    echo "FEATURES=$RESULT" >> "$GITHUB_ENV"
+  fi
+fi
+
 echo "assets 目录内容："
 ls -la "$ASSETS_DIR"

@@ -47,7 +47,7 @@
 | `version_name` | 版本名 | `1.0.0` |
 | `version_code` | 版本号（整数） | `1` |
 | `icon_file` | 图标路径（png/jpg） | 空（系统默认图标） |
-| `features` | 可选能力，逗号分隔：`camera,download,files,links`；`all` 全开，`none` 仅浏览 | `all` |
+| `features` | 可选能力：`auto` 按 HTML 自动推断、`all` 全开、`none` 仅浏览、或逗号列表 `camera,download,files,links` | `auto` |
 | `download_mode` | 下载处理方式：`page` = 页面自管（默认，壳不接管）；`auto` = 壳接管并自动去重（兼容老页面） | `page` |
 | `download_dedupe_ms` | 重复下载去重窗口（毫秒），`0` 关闭，**仅 `auto` 模式生效** | `1500` |
 
@@ -64,6 +64,24 @@
 
 壳只保留“通用适配”，能力按需装配：打包时用 `features` 选择，关掉的能力**连同代码、权限声明一起不进包**。
 
+### 自动推断（默认 `features=auto`）
+
+`scripts/prepare-assets.sh` 打包前扫一遍 HTML（含 `assets_dir` 里的 `.html`，最多 20 个），命中特征就开对应能力，不用手填：
+
+| 页面里出现 | 开启 |
+| --- | --- |
+| `getUserMedia` / `mediaDevices` / `MediaStreamTrack` | `camera` |
+| `type="file"` / `showOpenFilePicker` | `files` |
+| `saveBase64` / `startDownload` / `AndroidBridge.download` / `setNextFileName` | `download` |
+| `tel:` / `mailto:` / `weixin://` / `alipay:` / `intent://` / `market://` | `links` |
+
+- 一个都没命中 → `none`（纯静态页，权限只剩 `INTERNET`）
+- `build_target` 是 URL → 拿不到源码，保守回退 `all`
+- `download_mode=auto`（壳接管下载）时强制带 `download`，否则监听器无处落盘
+- 想强制全开或精确控制，直接传 `all` / `none` / `camera,files`
+
+CI 日志里会打印一行 `::notice::功能开关=...（按页面特征推断）`，一眼能看出这份包带了什么。
+
 | 开关 | 包含能力 | 关闭后 |
 | --- | --- | --- |
 | `camera` | `getUserMedia` 权限代理、`<input capture>` 唤起系统相机 | 清单里不再有 `CAMERA` 权限与相机 `uses-feature`；`getUserMedia` 直接被拒 |
@@ -72,8 +90,17 @@
 | `links` | 非 http(s) 链接（`tel:`、`mailto:`、`weixin://` 等）交给系统 | 一律留在 WebView 内 |
 
 ```bash
-./gradlew assembleRelease -Pfeatures=download,files   # 只保留下载与文件导入
-./gradlew assembleRelease -Pfeatures=none             # 纯浏览，权限只剩 INTERNET
+./gradlew assembleRelease -Pfeatures=auto              # 按页面推断（脚本回填后的值）
+./gradlew assembleRelease -Pfeatures=download,files    # 只保留下载与文件导入
+./gradlew assembleRelease -Pfeatures=none              # 纯浏览，权限只剩 INTERNET
+```
+
+本地想复现 CI 的推断结果：
+
+```bash
+GITHUB_ENV=/tmp/env BUILD_TARGET=todo/sample.html bash scripts/prepare-assets.sh
+grep FEATURES /tmp/env        # → FEATURES=camera,download,files
+cd android && ./gradlew assembleRelease -Pfeatures=$(grep FEATURES /tmp/env | cut -d= -f2)
 ```
 
 ### 包体实测（同一份 83 KB 的 HTML）

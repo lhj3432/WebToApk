@@ -19,7 +19,8 @@ val enabledFeatures: Set<String> = run {
     val items = prop("features", "all").lowercase()
         .split(',', '+', ' ').map { it.trim() }.filter { it.isNotEmpty() }
     when {
-        items.isEmpty() || items.contains("all") -> knownFeatures.toSet()
+        // auto：由 scripts/prepare-assets.sh 扫描页面后回填；万一没回填则保守全开
+        items.isEmpty() || items.contains("all") || items.contains("auto") -> knownFeatures.toSet()
         items.contains("none") -> emptySet()
         else -> {
             val unknown = items - knownFeatures.toSet()

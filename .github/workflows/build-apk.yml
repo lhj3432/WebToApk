@@ -36,9 +36,9 @@ on:
         required: true
         default: 'page'
       features:
-        description: '可选能力（逗号分隔）：camera,download,files,links；all=全开，none=仅浏览。关闭的能力不进包'
+        description: '可选能力：auto=按 HTML 自动推断（默认）/ all / none / 逗号列表(camera,download,files,links)'
         required: false
-        default: 'all'
+        default: 'auto'
       download_dedupe_ms:
         description: '重复下载去重窗口（毫秒），0 表示关闭；仅 download_mode=auto 生效'
         required: false
