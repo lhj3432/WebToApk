@@ -36,7 +36,7 @@ on:
         required: true
         default: 'page'
       features:
-        description: '可选能力：auto=按 HTML 自动推断（默认）/ all / none / 逗号列表(camera,download,files,links)'
+        description: '可选能力：auto=按页面自动推断（含 URL 模式抓源码，默认）/ all / none / 逗号列表(camera,download,files,links)'
         required: false
         default: 'auto'
       download_dedupe_ms:

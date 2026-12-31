@@ -20,6 +20,31 @@ if [[ "$BUILD_TARGET" =~ ^https?:// ]]; then
   fi
   # Java 侧读取此文件决定初始 URL
   printf '%s' "$BUILD_TARGET" > "$ASSETS_DIR/start_url.txt"
+
+  # 抓一份首页源码，用于推测需要哪些能力；失败只是无法推断，不影响打包
+  CRAWL_DIR=$(mktemp -d)
+  CRAWL_HTML="$CRAWL_DIR/index.html"
+  if curl -fsSL --max-time 15 --max-filesize 5000000 \
+       -A "WebToApk-CI/1.0 (+https://github.com/lhj3432/WebToApk)" \
+       "$BUILD_TARGET" -o "$CRAWL_HTML" 2>/dev/null && [[ -s "$CRAWL_HTML" ]]; then
+    SIZE=$(wc -c < "$CRAWL_HTML")
+    if [[ $SIZE -lt 1024 ]]; then HUMAN="${SIZE} B"; else HUMAN="$(( SIZE / 1024 )) KB"; fi
+    echo "::notice::已抓取页面源码用于推断功能开关（$HUMAN）"
+    # 同源外链脚本最多抓 3 个，超时/失败都不影响结果
+    i=0
+    while IFS= read -r src; do
+      [[ $i -ge 3 ]] && break
+      abs=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.urljoin(sys.argv[1],sys.argv[2]))' "$BUILD_TARGET" "$src" 2>/dev/null || true)
+      [[ -z "$abs" ]] && continue
+      curl -fsSL --max-time 8 --max-filesize 5000000 "$abs" -o "$CRAWL_DIR/js_$i" 2>/dev/null || continue
+      i=$((i+1))
+    done < <(grep -oE '<script[^>]*src="[^"]+"' "$CRAWL_HTML" 2>/dev/null | sed -E 's/.*src="([^"]+)"/\1/' | head -6)
+    [[ $i -gt 0 ]] && echo "::notice::另抓取 $i 个外链脚本参与推断"
+  else
+    echo "::warning::无法抓取页面源码，功能开关回退 all"
+    rm -rf "$CRAWL_DIR"
+    CRAWL_DIR=""
+  fi
 else
   echo "::notice::HTML 文件模式：$BUILD_TARGET"
   if [[ ! -f "$ROOT/$BUILD_TARGET" ]]; then
@@ -59,7 +84,14 @@ fi
 FEATURES_INPUT="${FEATURES:-auto}"
 if [[ "${FEATURES_INPUT,,}" == "auto" ]]; then
   SCAN_PATHS=()
-  if [[ -f "$ROOT/$BUILD_TARGET" ]]; then
+  IS_URL=0
+  if [[ "$BUILD_TARGET" =~ ^https?:// ]]; then
+    IS_URL=1
+    if [[ -n "${CRAWL_DIR:-}" ]]; then
+      while IFS= read -r f; do SCAN_PATHS+=("$f"); done \
+        < <(find "$CRAWL_DIR" -type f | head -10)
+    fi
+  elif [[ -f "$ROOT/$BUILD_TARGET" ]]; then
     SCAN_PATHS+=("$ROOT/$BUILD_TARGET")
   fi
   if [[ -n "$EXTRA_ASSETS_DIR" && -d "$ROOT/$EXTRA_ASSETS_DIR" ]]; then
@@ -81,11 +113,17 @@ if [[ "${FEATURES_INPUT,,}" == "auto" ]]; then
   fi
 
   if [[ ${#SCAN_PATHS[@]} -eq 0 ]]; then
-    RESULT="all"      # URL 模式拿不到源码，保守全开
-    REASON="URL 模式无法扫描页面源码"
+    RESULT="all"      # 拿不到源码，保守全开
+    REASON="URL 模式未能抓取源码"
   elif [[ ${#DETECTED[@]} -eq 0 ]]; then
-    RESULT="none"     # 纯静态页面，只保留浏览能力
-    REASON="页面未使用任何可选能力"
+    # 本地页面全无命中 → 纯静态页，只保留浏览；线上页面可能由 JS 动态调用，保持全开
+    if [[ $IS_URL -eq 1 ]]; then
+      RESULT="all"
+      REASON="线上页面未发现特征，保守全开"
+    else
+      RESULT="none"
+      REASON="页面未使用任何可选能力"
+    fi
   else
     RESULT=$(printf '%s\n' "${DETECTED[@]}" | sort -u | paste -sd, -)
     REASON="按页面特征推断"

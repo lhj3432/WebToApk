@@ -76,7 +76,7 @@
 | `tel:` / `mailto:` / `weixin://` / `alipay:` / `intent://` / `market://` | `links` |
 
 - 一个都没命中 → `none`（纯静态页，权限只剩 `INTERNET`）
-- `build_target` 是 URL → 拿不到源码，保守回退 `all`
+- `build_target` 是 URL 时，打包前用 `curl` 抓首页源码（15s 超时、5MB 上限）和最多 3 个同源外链脚本一起推断；**抓不到、或抓到了但没有任何命中，一律回退 `all`**（线上页面可能是动态调用，不敢贸然关）
 - `download_mode=auto`（壳接管下载）时强制带 `download`，否则监听器无处落盘
 - 想强制全开或精确控制，直接传 `all` / `none` / `camera,files`
 
