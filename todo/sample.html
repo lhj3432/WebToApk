@@ -52,6 +52,7 @@
     </div>
     <div>
       <button id="remote">下载远程文件（AndroidBridge.download）</button>
+      <button id="big">大文件直连（AndroidBridge.startDownload）</button>
       <button id="base64">保存 Base64（AndroidBridge.saveBase64）</button>
     </div>
     <p class="hint">留空文件名时：http(s) 按 URL/服务器推断，Blob/DataURL 使用时间戳默认名。</p>
@@ -169,6 +170,15 @@
     const name = currentName() || 'Android.gitignore';
     AndroidBridge.download(url, name, 'text/plain');
     log(`AndroidBridge.download: ${name}`);
+  };
+
+  // 大文件/需要登录态：URL 直接交给 DownloadManager，不经过 Base64，内存只占一份
+  document.getElementById('big').onclick = () => {
+    if (!window.AndroidBridge) { log('AndroidBridge 不可用（非 APK 环境）'); return; }
+    const url = 'https://raw.githubusercontent.com/github/gitignore/main/Java.gitignore';
+    const name = currentName() || 'Java.gitignore';
+    AndroidBridge.startDownload(url, name, 'text/plain', JSON.stringify({ Accept: 'text/plain' }));
+    log(`startDownload: ${name}`);
   };
 
   document.getElementById('base64').onclick = () => {

@@ -36,8 +36,14 @@ import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -300,12 +306,13 @@ public class MainActivity extends Activity {
             saveDataUrl(url, customFileName);
             return;
         }
-        downloadWithDownloadManager(url, userAgent, contentDisposition, mimeType, customFileName);
+        downloadWithDownloadManager(url, userAgent, contentDisposition, mimeType, customFileName, null);
     }
 
     private void downloadWithDownloadManager(String url, String userAgent,
                                              String contentDisposition, String mimeType,
-                                             String customFileName) {
+                                             String customFileName,
+                                             Map<String, String> extraHeaders) {
         if (isRepeated("u:" + url)) return;
         String fileName = sanitizeFileName(customFileName);
         if (fileName == null) {
@@ -319,6 +326,18 @@ public class MainActivity extends Activity {
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
             if (mimeType != null && !mimeType.isEmpty()) req.setMimeType(mimeType);
             if (userAgent != null) req.addRequestHeader("User-Agent", userAgent);
+            boolean cookieGiven = false;
+            if (extraHeaders != null) {
+                for (Map.Entry<String, String> h : extraHeaders.entrySet()) {
+                    req.addRequestHeader(h.getKey(), h.getValue());
+                    if ("cookie".equalsIgnoreCase(h.getKey())) cookieGiven = true;
+                }
+            }
+            // DownloadManager 独立于 WebView，默认补上当前会话 Cookie，登录态下载才不会 401
+            if (!cookieGiven) {
+                String cookie = CookieManager.getInstance().getCookie(url);
+                if (cookie != null && !cookie.isEmpty()) req.addRequestHeader("Cookie", cookie);
+            }
             req.setNotificationVisibility(
                     DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName);
@@ -422,6 +441,26 @@ public class MainActivity extends Activity {
         return "webapp_" + stamp + "." + ext;
     }
 
+    /** 解析调用方请求头：只保留合法名称与不含换行的值，避免请求头注入 */
+    private Map<String, String> parseHeaders(String json) {
+        if (json == null || json.trim().isEmpty()) return null;
+        try {
+            JSONObject obj = new JSONObject(json);
+            Map<String, String> headers = new LinkedHashMap<>();
+            for (Iterator<String> it = obj.keys(); it.hasNext(); ) {
+                String name = it.next();
+                String value = obj.optString(name, "");
+                if (name.matches("[A-Za-z0-9-]{1,64}") && !value.matches(".*[\\r\\n].*")) {
+                    headers.put(name, value);
+                }
+            }
+            return headers.isEmpty() ? null : headers;
+        } catch (JSONException e) {
+            toast("headers 需为 JSON 对象");
+            return null;
+        }
+    }
+
     /**
      * 清洗文件名：去除路径分隔符/非法字符/首尾空白与前导点，限制长度。
      * 空或非法 → 返回 null 让调用方回退到默认命名。
@@ -477,6 +516,27 @@ public class MainActivity extends Activity {
             final String fname = (fileName == null || fileName.trim().isEmpty()) ? null : fileName;
             final String mime  = (mimeType == null || mimeType.trim().isEmpty()) ? null : mimeType;
             runOnUiThread(() -> handleDownload(url, null, null, mime, fname));
+        }
+
+        /**
+         * 大文件 / 受保护资源：把 URL 直接交给系统 DownloadManager，不经过 Base64。
+         * 会带上 WebView 当前会话的 Cookie，也可自行补请求头。
+         * @param url         仅支持 http(s)
+         * @param fileName    期望的文件名，可传 null/"" 走默认推断
+         * @param mimeType    MIME 类型，可传 null/"" 由服务端决定
+         * @param headersJson 请求头 JSON，如 {"Authorization":"Bearer ..."}，可传 null
+         */
+        @JavascriptInterface
+        public void startDownload(String url, String fileName, String mimeType, String headersJson) {
+            if (url == null || url.isEmpty()) return;
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                toast("startDownload 仅支持 http(s)，内存数据请用 saveBase64");
+                return;
+            }
+            final String fname = (fileName == null || fileName.trim().isEmpty()) ? null : fileName;
+            final String mime  = (mimeType == null || mimeType.trim().isEmpty()) ? null : mimeType;
+            final Map<String, String> headers = parseHeaders(headersJson);
+            runOnUiThread(() -> downloadWithDownloadManager(url, null, null, mime, fname, headers));
         }
 
         /**

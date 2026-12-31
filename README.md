@@ -68,6 +68,7 @@
 - `<a download>`、`blob:`、`data:`、`fetch` + `createObjectURL` 等触发统一进壳的 `DownloadListener`，保存到系统「下载」目录。
 - 壳按标识去重：同一 `http(s)` 地址、同一份二进制内容，在 `download_dedupe_ms` 窗口内只保存一次。页面自带逻辑与壳被同时触发时，最终也只有一个文件。
 - 要自定义文件名，用 `AndroidBridge.setNextFileName('报表.xlsx')` 预设（一次性），或直接 `AndroidBridge.download(url, name, mime)`。
+- 远程大文件不要 `fetch` → `saveBase64`（整包 Base64 会让内存翻倍），直接用 `AndroidBridge.startDownload(url, name, mime, headers)`。
 
 ### 推荐写法：一份逻辑 + 环境判断
 
@@ -131,13 +132,16 @@ todo/sample.html                        示例主页，可替换为自己的页�
 
 ### 下载文件自定义文件名
 
-页面可通过以下三种方式指定下载文件名（优先级从高到低）：
+页面可通过以下方式指定下载文件名（优先级从高到低）：
 
 | 方式 | 用法 | 适用场景 |
 | --- | --- | --- |
+| 直连下载 | `AndroidBridge.startDownload(url, 'name.ext', 'mime/type', headersJson)` | **远程大文件 / 需登录态**：URL 直接交给 `DownloadManager`，不经过 Base64，内存只占一份；自动带 WebView 会话 Cookie，可补 `{"Authorization":"Bearer ..."}` 等请求头 |
 | 主动调用 | `AndroidBridge.download(url, 'name.ext', 'mime/type')` | 已知远程 URL，主动下载 |
 | 直接保存 | `AndroidBridge.saveBase64(b64, 'name.ext', 'mime/type')` | 内容在 JS 内生成，最可控 |
 | 预设名 | `AndroidBridge.setNextFileName('name.ext')` 后触发任意下载 | `<a download>`、`blob:`、`data:`、普通跳转下载 |
+
+> `startDownload` 只接受 `http(s)`；`blob:` / `data:` 这类只在 JS 内存里存在的地址请用 `saveBase64`。
 
 未指定时回退到原有逻辑：http(s) 从 `Content-Disposition`/URL 推断，`blob:`/`data:` 使用时间戳名 `webapp_<时间戳>.<ext>`。
 
