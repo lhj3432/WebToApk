@@ -70,7 +70,8 @@
       系统相机拍照（accept="image/*" capture）：
       <input id="shot" type="file" accept="image/*" capture="environment" />
     </label>
-    <p class="hint">扫码库（html5-qrcode、jsQR 等）走的就是 getUserMedia，首次调用会弹出相机权限。<br>
+    <p class="hint">扫码请直接用页面库（html5-qrcode / jsQR / ZXing-js），它们底层就是 getUserMedia，<br>
+      首次调用会弹出相机权限；壳只负责授权，不内置解码器。<br>
       页面由 https://appassets.androidplatform.net 提供，满足 getUserMedia 的安全上下文要求。</p>
   </div>
 

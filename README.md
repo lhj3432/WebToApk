@@ -94,22 +94,32 @@ async function saveFile(blob, name) {
 
 ## 相机 / 扫码
 
-APK 已放开相机能力，页面侧两种用法都不需要改壳代码。
+**分工原则：相机、扫码等能力全部由 HTML 页面实现，壳只做通用适配**（申请系统权限、把权限结果透传给页面、回填拍照结果），不内置任何解码器或相机 UI。换 HTML 时只需页面自己实现功能，壳无需改动。
 
-### 页面内扫码（`getUserMedia`）
+壳负责的三件事：
 
-`html5-qrcode`、`jsQR`、`ZXing-js` 这类库都基于 `getUserMedia`，在 WebView 里默认会被直接拒绝，现在由壳代理成系统权限：
+| 页面写法 | 壳的行为 |
+| --- | --- |
+| `getUserMedia({ video: ... })` | 代理成系统「相机」运行时权限，授予 `RESOURCE_VIDEO_CAPTURE`；拒绝或非视频资源一律 `deny()` |
+| `<input type="file" accept="image/*" capture="environment">` | 直接唤起系统相机，拍完回填该 `<input>`（落盘 `Pictures/WebApp/`），无相机应用时回退文件选择器 |
+| `<input type="file">`（无 capture） | 走 SAF 文件选择器 |
 
-- 首次调用弹出系统「相机」授权框；拒绝后页面会收到 `NotAllowedError`，重新触发会再次询问。
-- 只放行视频采集；麦克风等其它资源一律拒绝。
-- 页面必须处于安全上下文。内置页面由 `https://appassets.androidplatform.net` 提供，天然满足；`file://` 打开则不满足。
+### 页面内扫码
+
+`html5-qrcode`、`jsQR`、`ZXing-js` 都基于 `getUserMedia`，在 WebView 里默认被直接拒绝，现在由壳代理成系统权限。页面侧接法（以 html5-qrcode 为例）：
 
 ```js
-const stream = await navigator.mediaDevices.getUserMedia({
-  video: { facingMode: { ideal: 'environment' } }, audio: false
-});
-video.srcObject = stream;              // 交给扫码库或自行解码
+new Html5Qrcode('reader').start(
+  { facingMode: 'environment' },                       // 后置摄像头
+  { fps: 10, qrbox: 250 },
+  (text) => { console.log('扫码结果', text); },         // 命中即用
+  () => {}                                            // 单帧未识别，忽略
+);
 ```
+
+- 首次调用弹系统「相机」授权框；拒绝后页面收到 `NotAllowedError`，再次触发会重新询问。
+- 页面必须处于安全上下文：内置页面由 `https://appassets.androidplatform.net` 提供，天然满足；`file://` 打开不满足，`getUserMedia` 直接不可用。
+- 只放行视频采集，麦克风等其它资源一律拒绝（语音输入等场景请自行在页面侧做降级）。
 
 ### 系统相机拍照
 
@@ -117,21 +127,16 @@ video.srcObject = stream;              // 交给扫码库或自行解码
 <input type="file" accept="image/*" capture="environment" />
 ```
 
-带 `capture` 时壳直接唤起系统相机，拍完把图片回填给该 `<input>`（落盘在 `Pictures/WebApp/`）；设备没有相机应用时自动回退到文件选择器，拍照取消则不会留下空图。
+带 `capture` 时壳唤起系统相机，取消拍照不会留下空图。
+
+### 为什么壳不内置原生扫码
+
+曾实测接入 ML Kit `barcode-scanning` + CameraX：APK 从 3.5 MB 涨到 **10.9 MB**（裁剪到 armv7/arm64 并开 R8 后仍是三倍），解码器 so 与模型资源无法靠代码优化消除。对“换 HTML 就能出包”的模板来说，这部分体积只有少数页面用得上，因此收回为页面侧能力。
 
 ### 已知边界
 
-- 需要原生扫码（不依赖 WebRTC）时，壳没有内置解码器；如需可另行接入 ML Kit `barcode-scanning`，会增加约 2~3 MB 体积。
-- 无摄像头设备仍可安装（`uses-feature` 均声明为非必需）。
-
-## 目录说明
-
-```
-.github/workflows/build-apk.yml   CI 工作流，构建并发布产出文件到release
-scripts/prepare-assets.sh         把 HTML/资源/图标搬运到 Android 工程
-android/                          WebView 壳工程（AGP 9.5 + Gradle 9.9.4 + JDK 17，compileSdk/targetSdk 37）
-todo/sample.html                        示例主页，可替换为自己的页面
-```
+- 无摄像头设备仍可安装（`uses-feature` 均声明为非必需），此时 `getUserMedia` 会失败、`capture` 回退为文件选择器。
+- 页面用 `file://` 打开时无安全上下文，扫码类库不可用；请使用仓库默认的 `appassets.androidplatform.net` 内置页面。
 
 ## 关于签名
 
