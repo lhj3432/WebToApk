@@ -4,52 +4,70 @@ on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: '必填：主页来源，HTML 文件路径（如 todo/我的页面.html）或 http(s) URL'
+        description: '【必填】主页来源：HTML 文件路径（如 todo/我的页面.html）或 http(s) URL'
         required: true
-        default: 'todo/.html'
+        type: string
+        default: ''
       assets_dir:
-        description: '可选：额外静态资源目录（仅文件模式生效）'
+        description: '【可选】额外静态资源目录（仅文件模式生效），如 assets/'
         required: false
+        type: string
         default: ''
       app_name:
-        description: '应用名称'
+        description: '【必填】应用名称（显示在桌面图标下方）'
         required: true
+        type: string
         default: 'App'
       package_name:
-        description: '应用包名（applicationId）'
+        description: '【必填】应用包名（反向域名格式，如 com.example.myapp）'
         required: true
+        type: string
         default: 'com.app.webapp'
       version_name:
-        description: 'versionName'
+        description: '【必填】versionName（语义化版本，如 1.0.0）'
         required: true
+        type: string
         default: '1.0.0'
       version_code:
-        description: 'versionCode（整数）'
+        description: '【必填】versionCode（正整数，每次发布需递增）'
         required: true
+        type: string
         default: '1'
       icon_file:
-        description: '可选：图标文件路径（png/jpg），留空使用系统默认图标'
+        description: '【可选】图标文件路径（png/jpg，建议 512x512），留空使用系统默认图标'
         required: false
+        type: string
         default: ''
       download_mode:
-        description: '下载处理：page（页面自管，壳不接管，默认）/ auto（壳接管老页面并自动去重）'
+        description: '【必填】下载处理模式：auto=壳接管老页面并自动去重（推荐）；page=页面自管，壳不接管'
         required: true
-        default: 'page'
+        type: choice
+        default: 'auto'
+        options:
+          - auto
+          - page
       features:
-        description: '可选能力：auto=按页面自动推断（含 URL 模式抓源码，默认）/ all / none / 逗号列表(camera,download,files,links)'
+        description: '【可选】能力：auto=按页面自动推断（含 URL 抓源码，推荐）/ all=全部 / none=全禁 / 或逗号列表（camera,download,files,links）'
         required: false
+        type: string
         default: 'auto'
       download_dedupe_ms:
-        description: '重复下载去重窗口（毫秒），0 表示关闭；仅 download_mode=auto 生效'
+        description: '【可选】重复下载去重窗口（毫秒），0 关闭；仅 download_mode=auto 生效'
         required: false
+        type: string
         default: '1500'
 
 permissions:
-  contents: write   # 改为 write，允许创建 Release
+  contents: write
+
+concurrency:
+  group: apk-build-${{ github.ref }}-${{ inputs.package_name }}
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       BUILD_TARGET: ${{ inputs.build_target }}
       EXTRA_ASSETS_DIR: ${{ inputs.assets_dir }}
@@ -65,6 +83,51 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      - name: 校验输入参数
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=$1::$2"; exit 1; }
+
+          if [ -z "${BUILD_TARGET}" ]; then
+            fail "build_target 缺失" "请填写 HTML 文件路径或 http(s) URL"
+          fi
+          case "${BUILD_TARGET}" in
+            http://*|https://*) echo "✓ build_target = URL: ${BUILD_TARGET}" ;;
+            *)
+              if [ ! -f "${BUILD_TARGET}" ]; then
+                fail "build_target 不存在" "文件 ${BUILD_TARGET} 未在仓库中找到"
+              fi
+              echo "✓ build_target = 文件: ${BUILD_TARGET}"
+              ;;
+          esac
+
+          if ! [[ "${VERSION_CODE}" =~ ^[0-9]+$ ]] || [ "${VERSION_CODE}" -lt 1 ]; then
+            fail "version_code 无效" "必须为正整数，当前值: ${VERSION_CODE}"
+          fi
+
+          if ! [[ "${PACKAGE_NAME}" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]]; then
+            fail "package_name 无效" "需为反向域名格式，如 com.example.app，当前值: ${PACKAGE_NAME}"
+          fi
+
+          case "${FEATURES}" in
+            auto|all|none|"") ;;
+            *)
+              if ! [[ "${FEATURES}" =~ ^[a-z]+(,[a-z]+)*$ ]]; then
+                fail "features 无效" "值: ${FEATURES}（示例: camera,download 或 auto）"
+              fi
+              ;;
+          esac
+
+          if [ -n "${EXTRA_ASSETS_DIR}" ] && [ ! -d "${EXTRA_ASSETS_DIR}" ]; then
+            fail "assets_dir 不存在" "目录 ${EXTRA_ASSETS_DIR} 不存在"
+          fi
+
+          if [ -n "${ICON_FILE}" ] && [ ! -f "${ICON_FILE}" ]; then
+            fail "icon_file 不存在" "文件 ${ICON_FILE} 不存在"
+          fi
+
+          echo "✅ 全部输入校验通过"
+
       - name: 安装 JDK 17
         uses: actions/setup-java@v4
         with:
@@ -74,7 +137,6 @@ jobs:
       - name: 配置 Android SDK
         uses: android-actions/setup-android@v4
         with:
-          # API 37 只有 android-37.0 / 37.1 / 37.2 次版本平台，没有 android-37
           packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
 
       - name: 配置 Gradle 缓存
@@ -103,39 +165,83 @@ jobs:
           "$AAPT2" dump badging "$APK" | grep -E "^(package:|minSdkVersion:|targetSdkVersion:)"
           TARGET_SDK=$("$AAPT2" dump badging "$APK" | sed -n "s/.*targetSdkVersion:'\([0-9]*\)'.*/\1/p" | head -1)
           if [ "$TARGET_SDK" != "37" ]; then
-            echo "::error::targetSdk 应为 37，实际为 $TARGET_SDK"
+            echo "::error title=targetSdk 不符::应为 37，实际为 $TARGET_SDK"
             exit 1
           fi
           SAFE_NAME=$(printf '%s' "$APP_NAME" | sed 's/[^A-Za-z0-9._-]/_/g')
           SAFE_NAME=${SAFE_NAME:-app}
           mkdir -p dist
-          cp android/app/build/outputs/apk/release/app-release.apk \
-            "dist/${SAFE_NAME}-${VERSION_NAME}-universal.apk"
-          echo "ARTIFACT_NAME=apk-${SAFE_NAME}-${VERSION_NAME}" >> "$GITHUB_ENV"
+          OUT="dist/${SAFE_NAME}-${VERSION_NAME}-b${{ github.run_number }}-universal.apk"
+          cp "$APK" "$OUT"
+          echo "APK_PATH=${OUT}" >> "$GITHUB_ENV"
+          echo "ARTIFACT_NAME=apk-${SAFE_NAME}-${VERSION_NAME}-b${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "APK_SIZE=$(du -h "$OUT" | cut -f1)" >> "$GITHUB_ENV"
           ls -lh dist
 
       - name: 上传 APK（Artifact，保留 30 天）
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.ARTIFACT_NAME }}
-          path: dist/*.apk
+          path: ${{ env.APK_PATH }}
           if-no-files-found: error
           retention-days: 30
 
-      # ======== 新增：构建成功后发布到 Release ========
       - name: 发布 APK 到 Release
         if: success()
         uses: softprops/action-gh-release@v2
         with:
-          # 使用 version_name + run_number 生成唯一 tag，避免手动触发时冲突
           tag_name: "v${{ inputs.version_name }}-build.${{ github.run_number }}"
           name: "${{ inputs.app_name }} v${{ inputs.version_name }} (Build ${{ github.run_number }})"
           body: |
-            由 GitHub Actions 自动构建发布
-            - 版本：${{ inputs.version_name }} (${{ inputs.version_code }})
-            - 构建编号：${{ github.run_number }}
-            - 触发方式：${{ github.event_name }}
-          files: dist/*.apk
-          generate_release_notes: true
+            ## 📦 ${{ inputs.app_name }}
+
+            | 项目 | 值 |
+            | --- | --- |
+            | 版本 | `${{ inputs.version_name }}` (code `${{ inputs.version_code }}`) |
+            | 包名 | `${{ inputs.package_name }}` |
+            | 主页来源 | `${{ inputs.build_target }}` |
+            | 下载模式 | `${{ inputs.download_mode }}` |
+            | 能力 | `${{ inputs.features }}` |
+            | 构建编号 | #${{ github.run_number }} |
+
+            ### 下载
+            APK 见本 Release 的 Assets；也可在 Actions → 本次构建的 Artifacts 中下载（保留 30 天）。
+
+            ### 触发信息
+            - 触发者: @${{ github.actor }}
+            - 触发方式: ${{ github.event_name }}
+            - 提交: `${{ github.sha }}`
+          files: ${{ env.APK_PATH }}
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 写入 Job Summary
+        if: always()
+        run: |
+          {
+            echo "## 📱 APK 构建结果"
+            echo ""
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "> ✅ **构建成功**"
+            else
+              echo "> ❌ **构建失败**，请查看上方日志"
+            fi
+            echo ""
+            echo "| 项目 | 值 |"
+            echo "| --- | --- |"
+            echo "| 应用名称 | \`${APP_NAME}\` |"
+            echo "| 包名 | \`${PACKAGE_NAME}\` |"
+            echo "| 版本 | \`${VERSION_NAME}\` (code \`${VERSION_CODE}\`) |"
+            echo "| 主页来源 | \`${BUILD_TARGET}\` |"
+            echo "| 下载模式 | \`${DOWNLOAD_MODE}\` |"
+            echo "| 能力 | \`${FEATURES}\` |"
+            echo "| 构建编号 | #${{ github.run_number }} |"
+            echo "| 触发者 | @${{ github.actor }} |"
+            if [ -n "${APK_PATH:-}" ]; then
+              echo "| APK 文件 | \`${APK_PATH}\` (${APK_SIZE:-?}) |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
