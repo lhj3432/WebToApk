@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -60,6 +61,16 @@ public class MainActivity extends Activity {
 
     /** 由 JS 桥 setNextFileName() 预设，下一次下载触发后即清空（一次性） */
     private volatile String pendingFileName = null;
+
+    /** auto：壳接管下载并按内容/地址去重；page：完全交给页面，壳不接管 */
+    private static final boolean TAKE_OVER_DOWNLOAD =
+            !"page".equalsIgnoreCase(BuildConfig.DOWNLOAD_MODE);
+    /** 重复下载去重窗口（毫秒），0 关闭 */
+    private static final long DEDUPE_MS = BuildConfig.DOWNLOAD_DEDUPE_MS;
+
+    /** 最近一次放行的下载标识与时间，用于压掉页面自带逻辑重复触发的同一份下载 */
+    private String lastSavedKey;
+    private long lastSavedAt;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -153,17 +164,19 @@ public class MainActivity extends Activity {
             }
         });
 
-        // ---------- 下载产生的文件 ----------
-        view.setDownloadListener(new DownloadListener() {
-            @Override
-            public void onDownloadStart(String url, String userAgent, String contentDisposition,
-                                        String mimeType, long contentLength) {
-                // 优先消费预设文件名（一次性）
-                String custom = pendingFileName;
-                pendingFileName = null;
-                handleDownload(url, userAgent, contentDisposition, mimeType, custom);
-            }
-        });
+        // ---------- 下载产生的文件（page 模式不接管，交给页面自己处理） ----------
+        if (TAKE_OVER_DOWNLOAD) {
+            view.setDownloadListener(new DownloadListener() {
+                @Override
+                public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                            String mimeType, long contentLength) {
+                    // 优先消费预设文件名（一次性）
+                    String custom = pendingFileName;
+                    pendingFileName = null;
+                    handleDownload(url, userAgent, contentDisposition, mimeType, custom);
+                }
+            });
+        }
 
         return view;
     }
@@ -250,6 +263,31 @@ public class MainActivity extends Activity {
 
     // ==================== 下载分发 ====================
 
+    /**
+     * 页面自带的下载逻辑（a[download] + Blob、FileSaver、fetch + createObjectURL 等）
+     * 会和壳的 DownloadListener 对同一次点击各触发一次，这里按标识 + 时间窗只放行第一次。
+     */
+    private boolean isRepeated(String key) {
+        if (DEDUPE_MS <= 0) return false;
+        long now = SystemClock.elapsedRealtime();
+        boolean repeated = key.equals(lastSavedKey) && now - lastSavedAt < DEDUPE_MS;
+        if (!repeated) {
+            lastSavedKey = key;
+            lastSavedAt = now;
+        }
+        return repeated;
+    }
+
+    /** 内容标识：长度 + 抽样哈希，避免对大文件做全量摘要 */
+    private static String contentKey(byte[] data) {
+        int hash = 1;
+        int step = Math.max(1, data.length / 64);
+        for (int i = 0; i < data.length; i += step) {
+            hash = 31 * hash + data[i];
+        }
+        return "c:" + data.length + ":" + hash;
+    }
+
     private void handleDownload(String url, String userAgent, String contentDisposition,
                                 String mimeType, String customFileName) {
         if (url == null) return;
@@ -268,6 +306,7 @@ public class MainActivity extends Activity {
     private void downloadWithDownloadManager(String url, String userAgent,
                                              String contentDisposition, String mimeType,
                                              String customFileName) {
+        if (isRepeated("u:" + url)) return;
         String fileName = sanitizeFileName(customFileName);
         if (fileName == null) {
             fileName = sanitizeFileName(URLUtil.guessFileName(url, contentDisposition, mimeType));
@@ -345,6 +384,7 @@ public class MainActivity extends Activity {
     // ==================== 保存到下载目录 ====================
 
     private void saveBytes(byte[] data, String mime, String customFileName) {
+        if (isRepeated(contentKey(data))) return;
         String name = sanitizeFileName(customFileName);
         if (name == null) name = buildFileName(mime);
         // minSdk 29 起 MediaStore 全版本可用，无需再走外部存储写权限分支

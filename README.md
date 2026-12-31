@@ -47,6 +47,8 @@
 | `version_name` | 版本名 | `1.0.0` |
 | `version_code` | 版本号（整数） | `1` |
 | `icon_file` | 图标路径（png/jpg） | 空（系统默认图标） |
+| `download_mode` | 下载处理方式：`auto` = 壳接管并自动去重；`page` = 页面自管，壳不接管 | `auto` |
+| `download_dedupe_ms` | 重复下载去重窗口（毫秒），`0` 关闭 | `1500` |
 
 ### 构建目标示例
 
@@ -56,6 +58,38 @@
 构建完成后，在 **Artifacts** 中下载 `apk-<应用名>-<版本>.zip`，解压即得 APK。
 或者直接在  **[release](https://github.com/lhj3432/WebToApk/releases)** 下载最新apk文件。
 
+
+## 页面自带下载逻辑（替换 HTML 后必读）
+
+壳层已统一接管下载，**页面不要再自己落盘一次**，否则同一次点击会存出两份文件。
+
+### 默认行为（`download_mode = auto`）
+
+- `<a download>`、`blob:`、`data:`、`fetch` + `createObjectURL` 等触发统一进壳的 `DownloadListener`，保存到系统「下载」目录。
+- 壳按标识去重：同一 `http(s)` 地址、同一份二进制内容，在 `download_dedupe_ms` 窗口内只保存一次。页面自带逻辑与壳被同时触发时，最终也只有一个文件。
+- 要自定义文件名，用 `AndroidBridge.setNextFileName('报表.xlsx')` 预设（一次性），或直接 `AndroidBridge.download(url, name, mime)`。
+
+### 推荐写法：一份逻辑 + 环境判断
+
+```js
+async function saveFile(blob, name) {
+  if (window.AndroidBridge) {
+    // 壳内：只走桥，不再 createObjectURL + click
+    AndroidBridge.saveBase64(await blobToBase64(blob), name, blob.type);
+    return;
+  }
+  // 浏览器内：原生下载兜底
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+```
+
+### 完全交给页面（`download_mode = page`）
+
+页面用 File System Access API 或自建下载中心自行落盘时，把 `download_mode` 设为 `page`：壳不再注册 `DownloadListener`，`AndroidBridge` 仍可用；此模式下 `blob:` / `data:` 的保存需页面自己处理。
 
 ## 目录说明
 
@@ -92,6 +126,7 @@ todo/sample.html                        示例主页，可替换为自己的页�
 | --- | --- |
 | 导入手机本地共享目录中的文件 | `WebChromeClient.onShowFileChooser` → SAF 文件选择器；页面中 `<input type="file">` 直接可用 |
 | 通过手机自带的能力下载产生的文件 | `DownloadListener` → `DownloadManager`（http/https）；`blob:` / `data:` 通过 JS 桥 + `MediaStore` 保存到系统「下载」目录 |
+| 页面自带下载与壳重复触发 | `auto` 模式按 URL / 内容在去重窗口内只保存一次；页面自行落盘时可切 `page` 模式关闭壳接管 |
 | 浏览内部链接指向的网页内容 | `WebViewAssetLoader` 提供 `https://appassets.androidplatform.net/assets/...` 源，`shouldOverrideUrlLoading` 让 http/https 链接留在 WebView 内，非 http scheme 交给系统处理 |
 
 ### 下载文件自定义文件名

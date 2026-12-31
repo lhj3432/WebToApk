@@ -31,6 +31,14 @@ on:
         description: '可选：图标文件路径（png/jpg），留空使用系统默认图标'
         required: false
         default: ''
+      download_mode:
+        description: '下载处理：auto（壳接管并自动去重）/ page（页面自管，壳不接管）'
+        required: true
+        default: 'auto'
+      download_dedupe_ms:
+        description: '重复下载去重窗口（毫秒），0 表示关闭'
+        required: false
+        default: '1500'
 
 permissions:
   contents: write   # 改为 write，允许创建 Release
@@ -46,6 +54,8 @@ jobs:
       VERSION_NAME: ${{ inputs.version_name }}
       VERSION_CODE: ${{ inputs.version_code }}
       ICON_FILE: ${{ inputs.icon_file }}
+      DOWNLOAD_MODE: ${{ inputs.download_mode }}
+      DOWNLOAD_DEDUPE_MS: ${{ inputs.download_dedupe_ms }}
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -76,7 +86,9 @@ jobs:
             -PappLabel="$APP_NAME" \
             -PversionName="$VERSION_NAME" \
             -PversionCode="$VERSION_CODE" \
-            -PappIcon="$APP_ICON_REF"
+            -PappIcon="$APP_ICON_REF" \
+            -PdownloadMode="$DOWNLOAD_MODE" \
+            -PdownloadDedupeMs="$DOWNLOAD_DEDUPE_MS"
 
       - name: 收集产物
         run: |
