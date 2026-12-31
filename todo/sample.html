@@ -59,7 +59,23 @@
   </div>
 
   <div class="card">
-    <h2>③ 内部链接浏览</h2>
+    <h2>③ 相机 / 扫码</h2>
+    <div>
+      <button id="camOn">打开后置摄像头</button>
+      <button id="camOff">关闭摄像头</button>
+    </div>
+    <video id="cam" playsinline muted
+           style="width:100%;margin-top:12px;border-radius:8px;background:#000;display:none"></video>
+    <label class="field" style="margin-top:12px;">
+      系统相机拍照（accept="image/*" capture）：
+      <input id="shot" type="file" accept="image/*" capture="environment" />
+    </label>
+    <p class="hint">扫码库（html5-qrcode、jsQR 等）走的就是 getUserMedia，首次调用会弹出相机权限。<br>
+      页面由 https://appassets.androidplatform.net 提供，满足 getUserMedia 的安全上下文要求。</p>
+  </div>
+
+  <div class="card">
+    <h2>④ 内部链接浏览</h2>
     <p><a href="#section-a">页内锚点</a> ·
        <a href="javascript:void(0)" onclick="pushRoute()">JS 路由</a> ·
        <a href="https://developer.mozilla.org/" target="_self">外部网页（仍留在 WebView）</a></p>
@@ -186,7 +202,43 @@
     saveBase64Text('Base64 直接保存的示例内容', name, 'text/plain');
   };
 
-  // ==================== ③ 内部路由 ====================
+  // ==================== ③ 相机 / 扫码 ====================
+  let camStream = null;
+  const video = document.getElementById('cam');
+
+  document.getElementById('camOn').onclick = async () => {
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } }, audio: false
+      });
+      video.srcObject = camStream;
+      video.style.display = 'block';
+      await video.play().catch(() => {});
+      const track = camStream.getVideoTracks()[0];
+      const st = track.getSettings();
+      log(`摄像头已开启: ${track.label || '未知'} ${st.width || ''}x${st.height || ''}`);
+    } catch (err) {
+      log('摄像头开启失败: ' + (err && err.name ? err.name + ' - ' : '') + err.message);
+    }
+  };
+
+  document.getElementById('camOff').onclick = () => {
+    if (camStream) {
+      camStream.getTracks().forEach(t => t.stop());
+      camStream = null;
+    }
+    video.srcObject = null;
+    video.style.display = 'none';
+    log('摄像头已关闭');
+  };
+
+  document.getElementById('shot').addEventListener('change', (e) => {
+    const f = (e.target.files || [])[0];
+    if (!f) { log('未拍照'); return; }
+    log(`拍照: ${f.name || '(相机)'} ${f.size} bytes ${f.type || '未知类型'}`);
+  });
+
+  // ==================== ④ 内部路由 ====================
   window.pushRoute = function () {
     const id = 'route-' + Date.now();
     history.pushState({ page: id }, '', '#' + id);

@@ -92,6 +92,38 @@ async function saveFile(blob, name) {
 
 页面用 File System Access API 或自建下载中心自行落盘时，把 `download_mode` 设为 `page`：壳不再注册 `DownloadListener`，`AndroidBridge` 仍可用；此模式下 `blob:` / `data:` 的保存需页面自己处理。
 
+## 相机 / 扫码
+
+APK 已放开相机能力，页面侧两种用法都不需要改壳代码。
+
+### 页面内扫码（`getUserMedia`）
+
+`html5-qrcode`、`jsQR`、`ZXing-js` 这类库都基于 `getUserMedia`，在 WebView 里默认会被直接拒绝，现在由壳代理成系统权限：
+
+- 首次调用弹出系统「相机」授权框；拒绝后页面会收到 `NotAllowedError`，重新触发会再次询问。
+- 只放行视频采集；麦克风等其它资源一律拒绝。
+- 页面必须处于安全上下文。内置页面由 `https://appassets.androidplatform.net` 提供，天然满足；`file://` 打开则不满足。
+
+```js
+const stream = await navigator.mediaDevices.getUserMedia({
+  video: { facingMode: { ideal: 'environment' } }, audio: false
+});
+video.srcObject = stream;              // 交给扫码库或自行解码
+```
+
+### 系统相机拍照
+
+```html
+<input type="file" accept="image/*" capture="environment" />
+```
+
+带 `capture` 时壳直接唤起系统相机，拍完把图片回填给该 `<input>`（落盘在 `Pictures/WebApp/`）；设备没有相机应用时自动回退到文件选择器，拍照取消则不会留下空图。
+
+### 已知边界
+
+- 需要原生扫码（不依赖 WebRTC）时，壳没有内置解码器；如需可另行接入 ML Kit `barcode-scanning`，会增加约 2~3 MB 体积。
+- 无摄像头设备仍可安装（`uses-feature` 均声明为非必需）。
+
 ## 目录说明
 
 ```
@@ -128,6 +160,8 @@ todo/sample.html                        示例主页，可替换为自己的页�
 | 导入手机本地共享目录中的文件 | `WebChromeClient.onShowFileChooser` → SAF 文件选择器；页面中 `<input type="file">` 直接可用 |
 | 通过手机自带的能力下载产生的文件 | `DownloadListener` → `DownloadManager`（http/https）；`blob:` / `data:` 通过 JS 桥 + `MediaStore` 保存到系统「下载」目录 |
 | 页面自带下载与壳重复触发 | `auto` 模式按 URL / 内容在去重窗口内只保存一次；页面自行落盘时可切 `page` 模式关闭壳接管 |
+| 相机预览 / 扫码 | `WebChromeClient.onPermissionRequest` 代理 `RESOURCE_VIDEO_CAPTURE`，先拿系统 `CAMERA` 运行时权限再授权给页面 |
+| 系统相机拍照 | `<input capture>`：`MediaStore` 占位条目 + `ACTION_IMAGE_CAPTURE`，拍照结果直接回填 `<input>` |
 | 浏览内部链接指向的网页内容 | `WebViewAssetLoader` 提供 `https://appassets.androidplatform.net/assets/...` 源，`shouldOverrideUrlLoading` 让 http/https 链接留在 WebView 内，非 http scheme 交给系统处理 |
 
 ### 下载文件自定义文件名

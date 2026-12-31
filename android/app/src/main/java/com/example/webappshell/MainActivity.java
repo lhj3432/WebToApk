@@ -1,5 +1,6 @@
 package com.example.webappshell;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
@@ -7,11 +8,12 @@ import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.SystemClock;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.KeyEvent;
@@ -22,8 +24,9 @@ import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
-import android.webkit.URLUtil;
+import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -52,7 +55,9 @@ import java.util.Locale;
 
 public class MainActivity extends Activity {
 
-    private static final int REQ_FILE_CHOOSER     = 1001;
+    private static final int REQ_FILE_CHOOSER      = 1001;
+    private static final int REQ_CAPTURE           = 1002;
+    private static final int REQ_CAMERA_PERMISSION = 1003;
 
     /** 通过 WebViewAssetLoader 把 assets 暴露为 https 源，避免 file:// 的 CORS 限制 */
     private static final String ASSET_DOMAIN = "appassets.androidplatform.net";
@@ -77,6 +82,11 @@ public class MainActivity extends Activity {
     /** 最近一次放行的下载标识与时间，用于压掉页面自带逻辑重复触发的同一份下载 */
     private String lastSavedKey;
     private long lastSavedAt;
+
+    /** 系统相机拍照的落盘位置（MediaStore 占位条目） */
+    private Uri pendingCaptureUri;
+    /** 等待相机权限结果的页面权限请求（getUserMedia） */
+    private PermissionRequest pendingWebPermission;
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     @Override
@@ -149,7 +159,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        // ---------- 导入手机本地文件（<input type="file">） ----------
+        // ---------- 导入手机本地文件 / 拍照（<input type="file">） ----------
         view.setWebChromeClient(new WebChromeClient() {
             @Override
             public boolean onShowFileChooser(WebView v,
@@ -159,6 +169,10 @@ public class MainActivity extends Activity {
                     filePathCallback.onReceiveValue(null);
                 }
                 filePathCallback = callback;
+                // capture 属性（如 accept="image/*" capture="environment"）直接唤起系统相机
+                if (params.isCaptureEnabled() && startCameraCapture()) {
+                    return true;
+                }
                 try {
                     startActivityForResult(params.createIntent(), REQ_FILE_CHOOSER);
                 } catch (ActivityNotFoundException e) {
@@ -167,6 +181,19 @@ public class MainActivity extends Activity {
                     return false;
                 }
                 return true;
+            }
+
+            /** 页面调用 getUserMedia（扫码、拍照预览）时，WebView 默认拒绝，需代理为系统权限 */
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                handleWebPermissionRequest(request);
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingWebPermission == request) {
+                    pendingWebPermission = null;
+                }
             }
         });
 
@@ -206,6 +233,72 @@ public class MainActivity extends Activity {
         attachWebView();
         webView.loadUrl(resolveStartUrl());
         return true;
+    }
+
+    // ==================== 相机 / 扫码 ====================
+
+    /**
+     * WebView 的摄像头请求：只放行视频采集（扫码需要），其余资源一律拒绝。
+     * 授予前必须让应用自身拿到 CAMERA 运行时权限，否则 Chromium 侧仍会失败。
+     */
+    private void handleWebPermissionRequest(PermissionRequest request) {
+        boolean wantsCamera = false;
+        for (String r : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCamera = true;
+        }
+        if (!wantsCamera) {
+            request.deny();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            return;
+        }
+        pendingWebPermission = request;
+        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA_PERMISSION);
+    }
+
+    /** 用系统相机拍照并把结果直接回填给页面的 <input>，省掉选择器这一步 */
+    private boolean startCameraCapture() {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.Images.Media.DISPLAY_NAME,
+                "capture_" + System.currentTimeMillis() + ".jpg");
+        values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+        values.put(MediaStore.Images.Media.RELATIVE_PATH,
+                Environment.DIRECTORY_PICTURES + "/WebApp");
+        values.put(MediaStore.Images.Media.IS_PENDING, 1);
+
+        try {
+            pendingCaptureUri = getContentResolver()
+                    .insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (pendingCaptureUri == null) return false;
+
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, pendingCaptureUri);
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(intent, REQ_CAPTURE);
+            return true;
+        } catch (ActivityNotFoundException e) {
+            discardCapture();  // 没有相机，回退到选择器
+            return false;
+        }
+    }
+
+    /** 拍照取消或失败时删掉占位条目，避免「相册里多一张空图」 */
+    private void discardCapture() {
+        if (pendingCaptureUri != null) {
+            getContentResolver().delete(pendingCaptureUri, null, null);
+            pendingCaptureUri = null;
+        }
+    }
+
+    private void deliverCapture(Uri uri) {
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(uri == null ? null : new Uri[]{uri});
+            filePathCallback = null;
+        }
+        pendingCaptureUri = null;
     }
 
     // ==================== 系统栏安全区 ====================
@@ -583,6 +676,18 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_CAPTURE) {
+            if (resultCode == Activity.RESULT_OK && pendingCaptureUri != null) {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Images.Media.IS_PENDING, 0);
+                getContentResolver().update(pendingCaptureUri, done, null, null);
+                deliverCapture(pendingCaptureUri);
+            } else {
+                discardCapture();
+                deliverCapture(null);
+            }
+            return;
+        }
         if (requestCode == REQ_FILE_CHOOSER) {
             if (filePathCallback != null) {
                 Uri[] result = null;
@@ -596,6 +701,26 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        if (requestCode == REQ_CAMERA_PERMISSION) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (pendingWebPermission != null) {
+                if (granted) {
+                    pendingWebPermission.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else {
+                    pendingWebPermission.deny();
+                }
+                pendingWebPermission = null;
+            }
+            if (!granted) toast("未授予相机权限，扫码/拍照不可用");
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     @Override
