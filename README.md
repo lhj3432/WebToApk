@@ -47,6 +47,7 @@
 | `version_name` | 版本名 | `1.0.0` |
 | `version_code` | 版本号（整数） | `1` |
 | `icon_file` | 图标路径（png/jpg） | 空（系统默认图标） |
+| `features` | 可选能力，逗号分隔：`camera,download,files,links`；`all` 全开，`none` 仅浏览 | `all` |
 | `download_mode` | 下载处理方式：`page` = 页面自管（默认，壳不接管）；`auto` = 壳接管并自动去重（兼容老页面） | `page` |
 | `download_dedupe_ms` | 重复下载去重窗口（毫秒），`0` 关闭，**仅 `auto` 模式生效** | `1500` |
 
@@ -58,6 +59,32 @@
 构建完成后，在 **Artifacts** 中下载 `apk-<应用名>-<版本>.zip`，解压即得 APK。
 或者直接在  **[release](https://github.com/lhj3432/WebToApk/releases)** 下载最新apk文件。
 
+
+## 功能开关与包体
+
+壳只保留“通用适配”，能力按需装配：打包时用 `features` 选择，关掉的能力**连同代码、权限声明一起不进包**。
+
+| 开关 | 包含能力 | 关闭后 |
+| --- | --- | --- |
+| `camera` | `getUserMedia` 权限代理、`<input capture>` 唤起系统相机 | 清单里不再有 `CAMERA` 权限与相机 `uses-feature`；`getUserMedia` 直接被拒 |
+| `download` | `saveBase64` / `startDownload` / `download` 桥、`auto` 模式的 `DownloadListener` | 桥调用提示“未启用下载能力”，页面无法落盘 |
+| `files` | `<input type="file">` 的 SAF 选择器 | 文件选择器不弹出 |
+| `links` | 非 http(s) 链接（`tel:`、`mailto:`、`weixin://` 等）交给系统 | 一律留在 WebView 内 |
+
+```bash
+./gradlew assembleRelease -Pfeatures=download,files   # 只保留下载与文件导入
+./gradlew assembleRelease -Pfeatures=none             # 纯浏览，权限只剩 INTERNET
+```
+
+### 包体实测（同一份 83 KB 的 HTML）
+
+| 构建方式 | APK |
+| --- | --- |
+| `assembleDebug`（未压缩，历史默认） | 3.47 MB |
+| `assembleRelease`（R8 + 资源压缩） | 126 KB |
+| `assembleRelease` + 排除 Kotlin 反射元数据 | **112 KB** |
+
+体积几乎全部由构建方式决定（debug 会带上未裁剪的 Kotlin/AndroidX），开关本身在 R8 后只剩约 4 KB 差异：`features=all` 126.5 KB、`none` 122.8 KB。所以**默认构建已切到 release**，`features` 用来裁权限与行为，不是裁体积的主力。
 
 ## 下载 / 保存
 
@@ -151,7 +178,7 @@ new Html5Qrcode('reader').start(
 
 ## 关于签名
 
-- 默认输出 **debug 签名** 的 APK，可直接 `adb install` 或点击安装，无需额外配置。
+- 默认输出 **`release` 构建（R8 + 资源压缩）+ debug keystore 签名** 的 APK，可直接 `adb install` 或点击安装，无需额外配置。
 - 如果你需要 **正式签名**，在 `android/app/build.gradle.kts` 的 `release` 中增加：
 
   ```kotlin
@@ -203,6 +230,7 @@ new Html5Qrcode('reader').start(
 export ANDROID_HOME=/path/to/android-sdk
 export HTML_FILE=todo/sample.html
 bash scripts/prepare-assets.sh
-cd android && ./gradlew assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+cd android && ./gradlew assembleRelease            # 与 CI 一致，体积最小
+# 需要断点调试时：./gradlew assembleDebug（未压缩，体积大）
+adb install -r app/build/outputs/apk/release/app-release.apk
 ```

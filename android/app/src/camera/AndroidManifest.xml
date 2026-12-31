@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仅当 -Pfeatures 含 camera 时由 build.gradle.kts 合并进最终清单 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 页面 getUserMedia（扫码/拍照预览）与 <input capture> 拍照都需要 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- 没有摄像头的设备也允许安装（显式覆盖 CAMERA 权限带来的隐式必需声明） -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+</manifest>

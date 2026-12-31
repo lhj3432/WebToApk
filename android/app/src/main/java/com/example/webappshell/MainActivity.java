@@ -73,6 +73,12 @@ public class MainActivity extends Activity {
     /** 由 JS 桥 setNextFileName() 预设，下一次下载触发后即清空（一次性） */
     private volatile String pendingFileName = null;
 
+    // 编译期功能开关：由 -Pfeatures 决定，关闭的能力在 R8 后连代码一起消失
+    private static final boolean F_CAMERA   = BuildConfig.FEATURE_CAMERA;
+    private static final boolean F_DOWNLOAD = BuildConfig.FEATURE_DOWNLOAD;
+    private static final boolean F_FILES    = BuildConfig.FEATURE_FILES;
+    private static final boolean F_LINKS    = BuildConfig.FEATURE_LINKS;
+
     /** auto：壳接管下载并按内容/地址去重；page：完全交给页面，壳不接管 */
     private static final boolean TAKE_OVER_DOWNLOAD =
             !"page".equalsIgnoreCase(BuildConfig.DOWNLOAD_MODE);
@@ -165,6 +171,7 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView v,
                                              ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
+                if (!F_FILES) return false;
                 if (filePathCallback != null) {
                     filePathCallback.onReceiveValue(null);
                 }
@@ -198,7 +205,7 @@ public class MainActivity extends Activity {
         });
 
         // ---------- 下载产生的文件（page 模式不接管，交给页面自己处理） ----------
-        if (TAKE_OVER_DOWNLOAD) {
+        if (TAKE_OVER_DOWNLOAD && F_DOWNLOAD) {
             view.setDownloadListener(new DownloadListener() {
                 @Override
                 public void onDownloadStart(String url, String userAgent, String contentDisposition,
@@ -242,6 +249,10 @@ public class MainActivity extends Activity {
      * 授予前必须让应用自身拿到 CAMERA 运行时权限，否则 Chromium 侧仍会失败。
      */
     private void handleWebPermissionRequest(PermissionRequest request) {
+        if (!F_CAMERA) {
+            request.deny();
+            return;
+        }
         boolean wantsCamera = false;
         for (String r : request.getResources()) {
             if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsCamera = true;
@@ -260,6 +271,7 @@ public class MainActivity extends Activity {
 
     /** 用系统相机拍照并把结果直接回填给页面的 <input>，省掉选择器这一步 */
     private boolean startCameraCapture() {
+        if (!F_CAMERA) return false;
         ContentValues values = new ContentValues();
         values.put(MediaStore.Images.Media.DISPLAY_NAME,
                 "capture_" + System.currentTimeMillis() + ".jpg");
@@ -352,6 +364,7 @@ public class MainActivity extends Activity {
         if ("http".equals(scheme) || "https".equals(scheme)) {
             return false; // 内部/外部 http(s) 链接都留在 WebView 内浏览
         }
+        if (!F_LINKS) return true; // 未启用外链支持：留在 WebView 内，不唤起其它应用
         try {
             startActivity(new Intent(Intent.ACTION_VIEW, uri));
         } catch (ActivityNotFoundException e) {
@@ -387,9 +400,16 @@ public class MainActivity extends Activity {
         return "c:" + data.length + ":" + hash;
     }
 
+    /** 下载能力被裁剪时的统一拦截，避免每个桥方法各写一遍 */
+    private boolean downloadDisabled() {
+        if (F_DOWNLOAD) return false;
+        toast("当前安装包未启用下载能力");
+        return true;
+    }
+
     private void handleDownload(String url, String userAgent, String contentDisposition,
                                 String mimeType, String customFileName) {
-        if (url == null) return;
+        if (url == null || downloadDisabled()) return;
 
         if (url.startsWith("blob:")) {
             fetchBlobViaJs(url, mimeType, customFileName);
@@ -594,6 +614,7 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void setNextFileName(String fileName) {
+            if (downloadDisabled()) return;
             if (!TAKE_OVER_DOWNLOAD) {
                 // page 模式壳不接管下载，预设在下次 auto 构建里才有意义
                 toast("page 模式不接管下载，请在调用时直接传文件名");
@@ -610,6 +631,7 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void download(String url, String fileName, String mimeType) {
+            if (downloadDisabled()) return;
             startDownload(url, fileName, mimeType, null);
         }
 
@@ -623,7 +645,7 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void startDownload(String url, String fileName, String mimeType, String headersJson) {
-            if (url == null || url.isEmpty()) return;
+            if (url == null || url.isEmpty() || downloadDisabled()) return;
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
                 toast("startDownload 仅支持 http(s)，内存数据请用 saveBase64");
                 return;
@@ -642,7 +664,7 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void saveBase64(String base64, String fileName, String mime) {
-            if (base64 == null) return;
+            if (base64 == null || downloadDisabled()) return;
             final String fname = (fileName == null || fileName.trim().isEmpty()) ? null : fileName;
             final String fmime = (mime == null || mime.trim().isEmpty()) ? null : mime;
             runOnUiThread(() -> {

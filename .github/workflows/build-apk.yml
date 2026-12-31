@@ -35,6 +35,10 @@ on:
         description: '下载处理：page（页面自管，壳不接管，默认）/ auto（壳接管老页面并自动去重）'
         required: true
         default: 'page'
+      features:
+        description: '可选能力（逗号分隔）：camera,download,files,links；all=全开，none=仅浏览。关闭的能力不进包'
+        required: false
+        default: 'all'
       download_dedupe_ms:
         description: '重复下载去重窗口（毫秒），0 表示关闭；仅 download_mode=auto 生效'
         required: false
@@ -54,6 +58,7 @@ jobs:
       VERSION_NAME: ${{ inputs.version_name }}
       VERSION_CODE: ${{ inputs.version_code }}
       ICON_FILE: ${{ inputs.icon_file }}
+      FEATURES: ${{ inputs.features }}
       DOWNLOAD_MODE: ${{ inputs.download_mode }}
       DOWNLOAD_DEDUPE_MS: ${{ inputs.download_dedupe_ms }}
     steps:
@@ -78,10 +83,11 @@ jobs:
       - name: 准备 assets 与图标
         run: bash scripts/prepare-assets.sh
 
-      - name: 构建 Debug APK（可直接安装）
+      - name: 构建 Release APK（R8 压缩 + debug 证书签名，可直接安装）
         working-directory: android
         run: |
-          ./gradlew assembleDebug --no-daemon --stacktrace \
+          ./gradlew assembleRelease --no-daemon --stacktrace \
+            -Pfeatures="$FEATURES" \
             -PappId="$PACKAGE_NAME" \
             -PappLabel="$APP_NAME" \
             -PversionName="$VERSION_NAME" \
@@ -92,7 +98,7 @@ jobs:
 
       - name: 收集产物
         run: |
-          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          APK=android/app/build/outputs/apk/release/app-release.apk
           AAPT2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           "$AAPT2" dump badging "$APK" | grep -E "^(package:|minSdkVersion:|targetSdkVersion:)"
           TARGET_SDK=$("$AAPT2" dump badging "$APK" | sed -n "s/.*targetSdkVersion:'\([0-9]*\)'.*/\1/p" | head -1)
@@ -103,7 +109,7 @@ jobs:
           SAFE_NAME=$(printf '%s' "$APP_NAME" | sed 's/[^A-Za-z0-9._-]/_/g')
           SAFE_NAME=${SAFE_NAME:-app}
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk \
+          cp android/app/build/outputs/apk/release/app-release.apk \
             "dist/${SAFE_NAME}-${VERSION_NAME}-universal.apk"
           echo "ARTIFACT_NAME=apk-${SAFE_NAME}-${VERSION_NAME}" >> "$GITHUB_ENV"
           ls -lh dist
