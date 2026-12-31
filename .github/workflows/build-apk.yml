@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: '主页来源：HTML 文件路径（如 index.html）或 http(s) URL'
+        description: '必填：主页来源，HTML 文件路径（如 todo/我的页面.html）或 http(s) URL'
         required: true
-        default: 'todo/sample.html'
+        default: ''
       assets_dir:
         description: '可选：额外静态资源目录（仅文件模式生效）'
         required: false

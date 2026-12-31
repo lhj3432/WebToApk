@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -42,6 +43,7 @@ import androidx.webkit.WebViewAssetLoader;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.Iterator;
@@ -64,6 +66,10 @@ public class MainActivity extends Activity {
     /** 文件模式下的默认首页 */
     private static final String DEFAULT_START_URL =
             "https://" + ASSET_DOMAIN + "/assets/index.html";
+
+    /** 记录上次加载的内置页面指纹，换 HTML 重新打包后据此丢弃 WebView 旧缓存 */
+    private static final String PREFS_SHELL   = "shell_state";
+    private static final String KEY_PAGE_FP   = "page_fingerprint";
 
     private FrameLayout rootView;
     private WebView webView;
@@ -218,6 +224,7 @@ public class MainActivity extends Activity {
             });
         }
 
+        resetCachedPageIfChanged(view);
         return view;
     }
 
@@ -327,6 +334,42 @@ public class MainActivity extends Activity {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
+    }
+
+    // ==================== 内置页面缓存 ====================
+
+    /**
+     * WebView 会把 appassets 的响应按启发式规则缓存，同一 URL 换了 HTML 也不会失效，
+     * 表现为「装了新包还是旧页面」。这里按内置页面指纹判断，变了就清缓存，并禁用缓存读取。
+     */
+    private void resetCachedPageIfChanged(WebView view) {
+        if (!DEFAULT_START_URL.equals(resolveStartUrl())) return; // URL 模式不动缓存
+        view.getSettings().setCacheMode(WebSettings.LOAD_NO_CACHE);
+
+        String fp = assetFingerprint();
+        if (fp == null) return;
+        SharedPreferences sp = getSharedPreferences(PREFS_SHELL, MODE_PRIVATE);
+        if (!fp.equals(sp.getString(KEY_PAGE_FP, null))) {
+            view.clearCache(true);
+            sp.edit().putString(KEY_PAGE_FP, fp).apply();
+        }
+    }
+
+    /** 内置 index.html 的轻量指纹：长度 + 全量哈希，页面只有几十 KB，开销可忽略 */
+    private String assetFingerprint() {
+        try (InputStream is = getAssets().open("index.html")) {
+            byte[] buf = new byte[8192];
+            long size = 0;
+            int hash = 1;
+            int n;
+            while ((n = is.read(buf)) > 0) {
+                size += n;
+                for (int i = 0; i < n; i++) hash = 31 * hash + buf[i];
+            }
+            return size + "-" + hash;
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     // ==================== 起始 URL 解析 ====================

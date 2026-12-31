@@ -5,9 +5,18 @@ ROOT="${GITHUB_WORKSPACE:-$(pwd)}"
 ASSETS_DIR="$ROOT/android/app/src/main/assets"
 RES_DRAWABLE="$ROOT/android/app/src/main/res/drawable"
 
-BUILD_TARGET="${BUILD_TARGET:-index.html}"
+BUILD_TARGET="${BUILD_TARGET:-}"
+if [[ -z "$BUILD_TARGET" ]]; then
+  echo "::error::build_target 不能为空，请填写 HTML 文件路径（如 todo/我的页面.html）或 http(s) URL"
+  exit 1
+fi
 EXTRA_ASSETS_DIR="${EXTRA_ASSETS_DIR:-}"
 ICON_FILE="${ICON_FILE:-}"
+
+echo "::notice::打包目标=$BUILD_TARGET｜应用名=${APP_NAME:-App}｜版本=${VERSION_NAME:-1.0.0}(${VERSION_CODE:-1})"
+if [[ "$BUILD_TARGET" == "todo/sample.html" ]]; then
+  echo "::warning::当前打包的是仓库示例页 todo/sample.html；如果你要打自己的页面，请在 build_target 里填它的路径"
+fi
 
 rm -rf "$ASSETS_DIR"
 mkdir -p "$ASSETS_DIR"

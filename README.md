@@ -40,7 +40,7 @@
 
 | 参数 | 说明 | 默认值 |
 | --- | --- | --- |
-| `build_target` | **主页来源**：填 HTML 文件路径（如 `todo/sample.html`）或 `http(s)://` 开头的 URL | `todo/sample.html` |
+| `build_target` | **必填**：主页来源，填 HTML 文件路径（如 `todo/我的页面.html`）或 `http(s)://` 开头的 URL | 无（不填无法运行） |
 | `assets_dir` | 额外静态资源目录（**仅 HTML 文件模式生效**，URL 模式忽略） | 空 |
 | `app_name` | 应用显示名称 | `App` |
 | `package_name` | 应用包名 | `com.app.webapp` |
@@ -250,6 +250,19 @@ new Html5Qrcode('reader').start(
 未指定时回退到原有逻辑：http(s) 从 `Content-Disposition`/URL 推断，`blob:`/`data:` 使用时间戳名 `webapp_<时间戳>.<ext>`。
 
 所有传入的文件名都会经过清洗：移除 `/`、`\` 及 `<>:"|?*`、控制字符，去掉首尾空白与点，长度超过 180 字符时截断并保留扩展名。非法或清洗后为空则回退到默认命名。
+
+## 常见问题
+
+**装了新包，页面还是旧的？**
+
+内置页面由 `https://appassets.androidplatform.net/assets/index.html` 提供，WebView 会按启发式规则缓存它，URL 不变的话换了 HTML 也不会失效。壳现在启动时计算内置 `index.html` 的指纹（长度 + 全量哈希），与上次记录不一致就 `clearCache(true)`，同时在内置页面模式下禁用缓存读取（`LOAD_NO_CACHE`），正常升级即可看到新页面。
+
+- URL 模式（`start_url.txt`）不动缓存策略，尊重站点的 `Cache-Control`，刷新逻辑交给页面
+- 仍不生效时，可在系统设置里清应用数据（会一起清掉 `localStorage`，先备份）
+
+**手动触发后，打出来的还是示例页？**
+
+`build_target` 已改为必填（没有默认值），不填无法运行。构建日志开头会打印 `::notice::打包目标=...｜应用名=...｜版本=...`，若填的是 `todo/sample.html` 还会额外给一条 `::warning::`，先看这一行就能确认打的是不是你要的页面。
 
 ## 本地调试
 
