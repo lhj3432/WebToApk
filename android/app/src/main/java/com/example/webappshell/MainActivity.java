@@ -1,6 +1,5 @@
 package com.example.webappshell;
 
-import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DownloadManager;
@@ -8,7 +7,6 @@ import android.content.ActivityNotFoundException;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -16,12 +14,15 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.URLUtil;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -29,12 +30,11 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import androidx.webkit.WebViewAssetLoader;
 
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLDecoder;
@@ -46,7 +46,6 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     private static final int REQ_FILE_CHOOSER     = 1001;
-    private static final int REQ_WRITE_PERMISSION = 1002;
 
     /** 通过 WebViewAssetLoader 把 assets 暴露为 https 源，避免 file:// 的 CORS 限制 */
     private static final String ASSET_DOMAIN = "appassets.androidplatform.net";
@@ -54,6 +53,7 @@ public class MainActivity extends Activity {
     private static final String DEFAULT_START_URL =
             "https://" + ASSET_DOMAIN + "/assets/index.html";
 
+    private FrameLayout rootView;
     private WebView webView;
     private WebViewAssetLoader assetLoader;
     private ValueCallback<Uri[]> filePathCallback;
@@ -70,12 +70,29 @@ public class MainActivity extends Activity {
                 .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
 
-        webView = new WebView(this);
-        setContentView(webView, new ViewGroup.LayoutParams(
+        // 容器承载 WebView，渲染进程被回收时可整块替换
+        rootView = new FrameLayout(this);
+        setContentView(rootView, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applySystemBarInsets(rootView);
+
+        webView = newWebView();
+        attachWebView();
+
+        if (savedInstanceState != null) {
+            webView.restoreState(savedInstanceState);
+        } else {
+            webView.loadUrl(resolveStartUrl());
+        }
+    }
+
+    /** 创建 WebView 并完成全部配置；首屏与渲染进程重建共用这一份实现 */
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private WebView newWebView() {
+        WebView view = new WebView(this);
 
         // ---------- WebSettings ----------
-        WebSettings s = webView.getSettings();
+        WebSettings s = view.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
@@ -92,28 +109,33 @@ public class MainActivity extends Activity {
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         CookieManager.getInstance().setAcceptCookie(true);
-        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(view, true);
 
         // ---------- JS 桥：下载 / 自定义文件名 ----------
-        webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
+        view.addJavascriptInterface(new Bridge(), "AndroidBridge");
 
         // ---------- 内部页面加载 ----------
-        webView.setWebViewClient(new WebViewClient() {
+        view.setWebViewClient(new WebViewClient() {
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
                 return assetLoader.shouldInterceptRequest(request.getUrl());
             }
 
             @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 return handleUrl(request.getUrl());
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                return recoverWebView(detail.didCrash());
             }
         });
 
         // ---------- 导入手机本地文件（<input type="file">） ----------
-        webView.setWebChromeClient(new WebChromeClient() {
+        view.setWebChromeClient(new WebChromeClient() {
             @Override
-            public boolean onShowFileChooser(WebView view,
+            public boolean onShowFileChooser(WebView v,
                                              ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
                 if (filePathCallback != null) {
@@ -132,7 +154,7 @@ public class MainActivity extends Activity {
         });
 
         // ---------- 下载产生的文件 ----------
-        webView.setDownloadListener(new DownloadListener() {
+        view.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                         String mimeType, long contentLength) {
@@ -143,20 +165,44 @@ public class MainActivity extends Activity {
             }
         });
 
-        // 旧系统下载到公共目录需要写权限
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q
-                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                   != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE},
-                    REQ_WRITE_PERMISSION);
-        }
+        return view;
+    }
 
-        if (savedInstanceState != null) {
-            webView.restoreState(savedInstanceState);
-        } else {
-            webView.loadUrl(resolveStartUrl());
+    private void attachWebView() {
+        rootView.addView(webView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /**
+     * 渲染进程崩溃或被系统回收：销毁旧 WebView 并重建，避免整个应用被系统杀掉。
+     * 返回 true 表示已自行处理。
+     */
+    private boolean recoverWebView(boolean didCrash) {
+        toast(didCrash ? "页面渲染异常，已重新加载" : "渲染进程被系统回收，已重新加载");
+        if (webView != null) {
+            rootView.removeView(webView);
+            webView.destroy();
         }
+        webView = newWebView();
+        attachWebView();
+        webView.loadUrl(resolveStartUrl());
+        return true;
+    }
+
+    // ==================== 系统栏安全区 ====================
+
+    /**
+     * targetSdk ≥ 35 起系统强制边到边显示，按状态栏/导航栏/刘海高度给 WebView 留出安全区，
+     * 避免页面顶部被状态栏遮挡、底部按钮压在导航条下。
+     */
+    private void applySystemBarInsets(View root) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
     }
 
     // ==================== 起始 URL 解析 ====================
@@ -301,12 +347,8 @@ public class MainActivity extends Activity {
     private void saveBytes(byte[] data, String mime, String customFileName) {
         String name = sanitizeFileName(customFileName);
         if (name == null) name = buildFileName(mime);
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            saveViaMediaStore(data, name, mime);
-        } else {
-            saveViaLegacyStorage(data, name);
-        }
+        // minSdk 29 起 MediaStore 全版本可用，无需再走外部存储写权限分支
+        saveViaMediaStore(data, name, mime);
     }
 
     private void saveViaMediaStore(byte[] data, String name, String mime) {
@@ -328,23 +370,6 @@ public class MainActivity extends Activity {
             values.put(MediaStore.Downloads.IS_PENDING, 0);
             getContentResolver().update(item, values, null, null);
             toast("已保存到「下载」目录: " + name);
-        } catch (Exception e) {
-            toast("保存失败: " + e.getMessage());
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void saveViaLegacyStorage(byte[] data, String name) {
-        File dir = Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS);
-        if (!dir.exists() && !dir.mkdirs()) {
-            toast("无法访问下载目录");
-            return;
-        }
-        File out = new File(dir, name);
-        try (FileOutputStream fos = new FileOutputStream(out)) {
-            fos.write(data);
-            toast("已保存到: " + out.getAbsolutePath());
         } catch (Exception e) {
             toast("保存失败: " + e.getMessage());
         }
@@ -471,18 +496,6 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions,
-                                           int[] grantResults) {
-        if (requestCode == REQ_WRITE_PERMISSION) {
-            boolean granted = grantResults.length > 0
-                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (!granted) toast("未授予存储权限，下载可能失败");
-            return;
-        }
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
     }
 
     @Override

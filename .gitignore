@@ -1,0 +1,8 @@
+# 构建产物
+android/.gradle/
+android/build/
+android/app/build/
+dist/
+
+# 由 scripts/prepare-assets.sh 生成
+android/app/src/main/assets/

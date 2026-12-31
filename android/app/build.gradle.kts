@@ -13,12 +13,14 @@ val appIconRef   = prop("appIcon", "@android:drawable/sym_def_app_icon")
 
 android {
     namespace = "com.example.webappshell"
-    compileSdk = 34
+    compileSdk = 37
+    // API 37 只发布了 37.0 / 37.1 / 37.2 等次版本平台，必须显式指定次版本
+    compileSdkMinor = 0
 
     defaultConfig {
         applicationId = appId
-        minSdk = 24
-        targetSdk = 34
+        minSdk = 29
+        targetSdk = 37
         versionCode = versionCodeV
         versionName = versionNameV
 
@@ -54,5 +56,5 @@ android {
 }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.11.0")
+    implementation("androidx.webkit:webkit:1.18.0")
 }

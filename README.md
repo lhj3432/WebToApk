@@ -14,7 +14,25 @@
 | 图标 | 默认使用系统图标，可上传 png/jpg 自定义 |
 | 签名 | 默认不配置正式签名，使用 debug keystore（可直接安装测试） |
 | 架构 | 纯 WebView 壳无原生库，单个 APK 同时支持 armv7 与 arm64 |
+| SDK | `compileSdk` / `targetSdk` = **37**（Android 17，平台 `android-37.0`），`minSdk` = 29（Android 10） |
 | 内置能力 | 本地文件导入、系统下载、内部/外部链接浏览 |
+
+## 构建环境（API 37 必需）
+
+| 组件 | 版本 |
+| --- | --- |
+| AGP | 9.5.3（支持 API 37 的最低版本为 9.1.1） |
+| Gradle | 9.9.4（wrapper 已内置，用 `./gradlew`） |
+| JDK | 17 |
+| SDK Platform | `platforms;android-37.0` |
+| Build Tools | `37.0.0` |
+
+> API 37 只发布次版本平台（`android-37.0` / `37.1` / `37.2`），不存在 `android-37`。
+> 因此 `build.gradle.kts` 中除 `compileSdk = 37` 外必须设置 `compileSdkMinor = 0`，否则报
+> `Failed to find target with hash string 'android-37'`。
+>
+> `minSdk = 29`：`blob:` / `data:` 保存统一走 `MediaStore.Downloads`，不再需要
+> `WRITE_EXTERNAL_STORAGE` 与旧版外部存储分支（该权限在 Android 11+ 已失效）。
 
 ## 使用方式
 
@@ -44,7 +62,7 @@
 ```
 .github/workflows/build-apk.yml   CI 工作流，构建并发布产出文件到release
 scripts/prepare-assets.sh         把 HTML/资源/图标搬运到 Android 工程
-android/                          WebView 壳工程（AGP 8.5 + JDK 17）
+android/                          WebView 壳工程（AGP 9.5 + Gradle 9.9.4 + JDK 17，compileSdk/targetSdk 37）
 todo/sample.html                        示例主页，可替换为自己的页面
 ```
 
@@ -96,6 +114,6 @@ todo/sample.html                        示例主页，可替换为自己的页�
 export ANDROID_HOME=/path/to/android-sdk
 export HTML_FILE=todo/sample.html
 bash scripts/prepare-assets.sh
-cd android && gradle assembleDebug
+cd android && ./gradlew assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
